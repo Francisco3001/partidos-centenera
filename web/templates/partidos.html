@@ -1,4 +1,11 @@
 {% extends "base.html" %}
+{% macro mini(pc, po, icono, titulo) -%}
+<span class="mini" title="{{ titulo }}: Clara {{ '%g' % pc }}% · Oscura {{ '%g' % po }}%">
+  <span class="mini-ic">{{ icono }}</span><span class="mini-n">{{ pc | round | int }}%</span>
+  <span class="mini-b"><i class="c" style="width:{{ pc }}%"></i><i class="o" style="width:{{ po }}%"></i></span>
+  <span class="mini-n">{{ po | round | int }}%</span>
+</span>
+{%- endmacro %}
 {% block contenido %}
 <style>
   .lista { display: grid; gap: .9rem; }
@@ -12,11 +19,16 @@
   .gol.oscura { background: var(--oscura); color: var(--oscura-tinta); }
   .marcador .vs { color: var(--suave); font-weight: 600; }
   .extra { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: .3rem; color: var(--suave); font-size: .9rem; }
+  .mini { display: inline-flex; align-items: center; gap: .35rem; font-size: .8rem; font-variant-numeric: tabular-nums; }
+  .mini-n { min-width: 2.2em; text-align: center; font-weight: 600; color: var(--tinta); }
+  .mini-b { display: flex; width: 90px; height: 7px; border-radius: 999px; overflow: hidden; border: 1px solid #d8cba5; }
+  .mini-b i { display: block; height: 100%; }
+  .mini-b .c { background: #f5ecd2; } .mini-b .o { background: var(--oscura); }
   @media (max-width: 640px) { .partido { grid-template-columns: 1fr; } .extra { align-items: flex-start; text-align: left; } }
 </style>
 <h1>Partidos</h1>
 {% set lista = partidos | list %}
-<p class="sub">{{ lista | length }} partido{{ '' if lista|length == 1 else 's' }} cargado{{ '' if lista|length == 1 else 's' }}</p>
+<p class="sub">{{ lista | length }} partido{{ '' if lista|length == 1 else 's' }} cargado{{ '' if lista|length == 1 else 's' }} · Pronóstico Clara / Oscura: 📅 cuando se jugó · 📊 si se jugara hoy</p>
 {% if not lista %}
   <div class="card vacio"><div class="grande">⚽</div><p>Todavía no hay partidos.</p>
   <a class="btn" href="{{ url_for('nuevo_partido') }}">Armar el primero</a></div>
@@ -33,7 +45,8 @@
     </div>
     <div class="extra">
       {% if not jugado %}<span class="pill pend">Falta el resultado</span>{% endif %}
-      {% if not jugado and a.pronostico_victoria is not none %}<span title="Pronóstico">📊 {{ '%g' % a.pronostico_victoria }}% – {{ '%g' % b.pronostico_victoria }}%</span>{% endif %}
+      {% if a.pronostico_victoria is not none %}{{ mini(a.pronostico_victoria, b.pronostico_victoria, '📅', 'Cuando se jugó' if jugado else 'Para ese día') }}{% endif %}
+      {{ mini(p.hoy[0], p.hoy[1], '📊', 'Si se jugara hoy') }}
       <span>👥 {{ (a.jugadores or 0) + (b.jugadores or 0) }} jugadores{% if p.costo_cancha is not none %} · {{ p.costo_cancha | plata }}{% endif %}{% if p.video_url %} · 🎥{% endif %}</span>
     </div>
   </a>

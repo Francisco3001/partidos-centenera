@@ -60,10 +60,20 @@ def partidos():
         filas = c.execute(
             "SELECT * FROM resultados ORDER BY fecha_hora DESC, partido_id, color"
         ).fetchall()
+        # "Si se jugara hoy" de todos los partidos de una vez
+        hist = historiales(c)
+        planteles = {}
+        for r in c.execute("""SELECT pa.partido_id, e.color, pa.jugador_id FROM participaciones pa
+                              JOIN equipos e ON e.id = pa.equipo_id"""):
+            planteles.setdefault(r["partido_id"], {k: [] for k in EQUIPOS})[r["color"]].append(
+                hist.get(r["jugador_id"], Historial()))
     lista = {}
     for f in filas:
         p = lista.setdefault(f["partido_id"], {**f, "equipos": {}})
         p["equipos"][f["color"]] = f
+    for pid, p in lista.items():
+        eq = planteles.get(pid, {k: [] for k in EQUIPOS})
+        p["hoy"] = pronosticar(eq["clara"], eq["oscura"])
     return render_template("partidos.html", partidos=lista.values())
 
 
