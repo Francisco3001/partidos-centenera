@@ -297,6 +297,66 @@ def nuevo_partido():
     return redirect(url_for("partido", pid=pid))
 
 
+@app.route("/partido/<int:pid>/editar", methods=["GET", "POST"])
+def editar_partido(pid):
+    with db() as c:
+        p = c.execute("SELECT * FROM partidos WHERE id = %s", (pid,)).fetchone()
+        if not p:
+            return "No existe ese partido", 404
+        nombres, ids = nombres_jugadores(c), ids_por_nombre(c)
+        actuales = c.execute(
+            """SELECT j.nombre, e.color, pa.camiseta, pa.transporte
+               FROM participaciones pa JOIN jugadores j ON j.id = pa.jugador_id
+               JOIN equipos e ON e.id = pa.equipo_id
+               WHERE pa.partido_id = %s ORDER BY pa.id""", (pid,)).fetchall()
+    ctx = dict(nombres=nombres, ids=ids, p=p, editando=True)
+    if request.method == "GET":
+        f = {"fecha_hora": f"{p['fecha_hora']:%Y-%m-%dT%H:%M}", "lugar": p["lugar"],
+             "costo": "" if p["costo_cancha"] is None else f"{p['costo_cancha']:.0f}",
+             "notas": p["notas"] or "", "video_url": p["video_url"] or ""}
+        seleccion = [{k: v or "" for k, v in a.items()} for a in actuales]
+        return render_template("nuevo.html", f=f, seleccion=seleccion, **ctx)
+
+    f = request.form
+    seleccion = seleccion_del_form(f)
+    try:
+        with db() as c, c.transaction():
+            c.execute(
+                f"""UPDATE partidos SET fecha_hora = %s::timestamp AT TIME ZONE '{TZ}', lugar = %s,
+                        costo_cancha = %s, notas = %s, video_url = %s WHERE id = %s""",
+                (f["fecha_hora"], f["lugar"].strip(), num(f.get("costo"), float),
+                 f.get("notas", "").strip() or None, f.get("video_url", "").strip() or None, pid))
+            equipo_de = {r["color"]: r["id"] for r in c.execute(
+                "SELECT id, color FROM equipos WHERE partido_id = %s", (pid,))}
+            quedan = []
+            for j in seleccion:
+                jid = jugador_id(c, j["nombre"])
+                quedan.append(jid)
+                # Si ya estaba, se actualiza (conserva goles, asistencias y ratings)
+                c.execute(
+                    """INSERT INTO participaciones (partido_id, equipo_id, jugador_id, camiseta, transporte)
+                       VALUES (%s,%s,%s,%s,%s)
+                       ON CONFLICT (partido_id, jugador_id) DO UPDATE
+                       SET equipo_id = EXCLUDED.equipo_id, camiseta = EXCLUDED.camiseta,
+                           transporte = EXCLUDED.transporte""",
+                    (pid, equipo_de[j["color"] if j["color"] in EQUIPOS else "clara"], jid,
+                     (j["camiseta"] or "").strip() or None, (j["transporte"] or "").strip() or None))
+            c.execute("DELETE FROM participaciones WHERE partido_id = %s AND NOT (jugador_id = ANY(%s))",
+                      (pid, quedan))
+            actualizar_pronostico(c, pid)
+    except (psycopg.Error, ValueError) as e:
+        flash(error_msg(e))
+        return render_template("nuevo.html", f=f, seleccion=seleccion, **ctx), 400
+    return redirect(url_for("partido", pid=pid))
+
+
+@app.post("/partido/<int:pid>/borrar")
+def borrar_partido(pid):
+    with db() as c:
+        c.execute("DELETE FROM partidos WHERE id = %s", (pid,))   # se lleva equipos, participaciones y ratings
+    return redirect(url_for("partidos"))
+
+
 # Sumar un jugador a un partido ya creado
 @app.post("/partido/<int:pid>/jugadores")
 def sumar_jugador(pid):

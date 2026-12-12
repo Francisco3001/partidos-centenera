@@ -8,7 +8,7 @@
   .hero .num { font-size: 3.2rem; font-weight: 800; letter-spacing: -.03em; font-variant-numeric: tabular-nums; line-height: 1; }
   .hero .medio { color: var(--suave); font-weight: 700; font-size: 1.4rem; }
   .datos { display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; justify-content: center; color: var(--suave); margin-top: 1rem; font-size: .95rem; }
-  .acciones { display: flex; justify-content: center; margin-top: 1.1rem; }
+  .acciones { display: flex; justify-content: center; gap: .6rem; flex-wrap: wrap; margin-top: 1.1rem; }
   .sumar { display: grid; grid-template-columns: 2fr 1fr 1fr 1.3fr auto; gap: .6rem; align-items: end; }
   @media (max-width: 720px) { .sumar { grid-template-columns: 1fr 1fr; } }
   .stat { font-weight: 700; }
@@ -36,6 +36,7 @@
   {% if p.notas %}<p style="text-align:center;margin:.8rem 0 0;color:var(--suave)"><em>{{ p.notas }}</em></p>{% endif %}
   <div class="acciones">
     <a class="btn {{ 'sec' if jugado }}" href="{{ url_for('resultado', pid=p.id) }}">{{ '✏️ Editar resultado' if jugado else '🏁 Cargar resultado' }}</a>
+    <a class="btn sec" href="{{ url_for('editar_partido', pid=p.id) }}">✏️ Editar partido</a>
   </div>
 </div>
 
