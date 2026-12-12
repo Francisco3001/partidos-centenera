@@ -4,6 +4,10 @@ CREATE TABLE jugadores (
     id         serial PRIMARY KEY,
     nombre     text NOT NULL,
     apodo      text,
+    foto_mini       bytea,   -- chiquita, para mostrar al lado del nombre
+    foto_mini_tipo  text,    -- ej. image/jpeg
+    foto            bytea,   -- completa (todavía no se usa)
+    foto_tipo       text,
     creado_en  timestamptz NOT NULL DEFAULT now()
 );
 

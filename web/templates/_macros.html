@@ -1,0 +1,14 @@
+{% macro avatar(jid, nombre, grande=False) -%}
+{%- if jid in FOTOS -%}
+<img class="avatar{{ ' grande' if grande }}" src="{{ url_for('foto_jugador', jid=jid, cual='foto_mini', v=FOTOS[jid]) }}" alt="">
+{%- else -%}
+<span class="avatar{{ ' grande' if grande }}">{{ (nombre.split()|map('first')|join|upper)[:2] }}</span>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro barra_pronostico(pc, po, titulo='Pronóstico') -%}
+<div class="pron">
+  <div class="tit"><span>Clara {{ '%g' % pc }}%</span><span style="font-weight:600;color:var(--suave)">{{ titulo }}</span><span>{{ '%g' % po }}% Oscura</span></div>
+  <div class="pron-barra"><span class="clara" style="width:{{ pc }}%"></span><span class="oscura" style="width:{{ po }}%"></span></div>
+</div>
+{%- endmacro %}

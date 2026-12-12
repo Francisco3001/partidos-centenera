@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block titulo %}Nuevo partido{% endblock %}
+{% block titulo %}{{ "Editar partido" if editando else "Nuevo partido" }}{% endblock %}
 {% block contenido %}
 <style>
   .buscador { display: flex; gap: .6rem; margin-bottom: .9rem; }
@@ -26,8 +26,11 @@
   @media (max-width: 520px) { .fila { grid-template-columns: auto 1fr auto; } .fila input, .fila select { grid-column: 2 / 3; } }
 </style>
 
-<h1>Nuevo partido</h1>
-<p class="sub">Armá el partido y los equipos. El resultado se carga después, desde la página del partido.</p>
+{% if editando %}<p style="margin:0 0 .8rem"><a href="{{ url_for('partido', pid=p.id) }}">← Volver al partido</a></p>
+<h1>Editar partido</h1>
+<p class="sub">Cambiá los datos o los equipos. Los goles y asistencias que ya cargaste se mantienen.</p>
+{% else %}<h1>Nuevo partido</h1>
+<p class="sub">Armá el partido y los equipos. El resultado se carga después, desde la página del partido.</p>{% endif %}
 
 <form method="post" id="form">
   <div class="card">
@@ -37,6 +40,7 @@
       <div><label for="lu">Lugar</label><input id="lu" name="lugar" required placeholder="Ej: Cancha de Centenera" value="{{ f.get('lugar','') }}"></div>
       <div><label for="co">Costo de la cancha ($)</label><input id="co" type="number" step="1" min="0" name="costo" placeholder="0" value="{{ f.get('costo','') }}"></div>
     </div>
+    {% if editando %}<div style="margin-top:1rem"><label for="vi">🎥 Link al video</label><input id="vi" type="url" name="video_url" placeholder="https://…" value="{{ f.get('video_url','') }}"></div>{% endif %}
     <div style="margin-top:1rem"><label for="no">Notas</label><textarea id="no" name="notas" rows="2" placeholder="Opcional">{{ f.get('notas','') }}</textarea></div>
   </div>
 
@@ -60,14 +64,34 @@
     {% endfor %}
   </div>
 
+  <div class="card" id="pron-card" style="margin-top:1rem" hidden>
+    <div class="pron">
+      <div class="tit"><span>Clara <span id="pc">50</span>%</span><span style="font-weight:600;color:var(--suave)">📊 Pronóstico</span><span><span id="po">50</span>% Oscura</span></div>
+      <div class="pron-barra"><span class="clara" id="bc" style="width:50%"></span><span class="oscura" id="bo" style="width:50%"></span></div>
+    </div>
+    <p class="ayuda" style="margin:.6rem 0 0">Sale de los partidos ganados y perdidos de cada jugador y de cuántos son: el equipo con menos jugadores tiene menos chances. Se guarda al crear el partido.</p>
+  </div>
+
   <div class="pie">
     <span class="estado" id="estado"></span>
-    <button class="btn">Crear partido</button>
+    <button class="btn">{{ "Guardar cambios" if editando else "Crear partido" }}</button>
   </div>
 </form>
 
+{% if editando %}
+<div class="card" style="margin-top:2rem;border:1px solid #f1c9c5">
+  <h2 style="color:var(--rojo)">Borrar partido</h2>
+  <p style="margin:0 0 .8rem;color:var(--suave)">Se borra el partido con sus equipos, goles y ratings. Los jugadores no se borran. No se puede deshacer.</p>
+  <form method="post" action="{{ url_for('borrar_partido', pid=p.id) }}" onsubmit="return confirm('¿Borrar este partido? No se puede deshacer.')">
+    <button class="btn" style="background:var(--rojo)">Borrar partido</button>
+  </form>
+</div>
+{% endif %}
+
 <script>
 const EXISTENTES = {{ nombres | tojson }};
+const IDS = {{ ids | tojson }};
+const FOTOS = {{ FOTOS | tojson }};
 const INICIAL = {{ seleccion | tojson }};
 const TRANSPORTES = {{ TRANSPORTES | tojson }};
 const ICONO = { "auto": "🚗", "moto": "🏍️", "bici": "🚲", "colectivo": "🚌", "a pie": "🚶" };
@@ -77,6 +101,10 @@ const elegidos = new Map();   // nombre -> {lado, camiseta, transporte}
 const nuevos = new Set();      // nombres escritos que no existían
 const $ = (s, r = document) => r.querySelector(s);
 const iniciales = n => n.split(/\s+/).map(p => p[0]).join("").slice(0, 2).toUpperCase();
+const avatar = n => {
+  const id = IDS[n];
+  return id in FOTOS ? `<img class="avatar" src="/jugadores/${id}/foto_mini?v=${FOTOS[id]}" alt="">` : `<span class="avatar">${esc(iniciales(n))}</span>`;
+};
 const cuenta = l => [...elegidos.values()].filter(j => j.lado === l).length;
 const esc = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -97,7 +125,7 @@ function dibujar() {
   for (const n of disponibles) {
     const c = document.createElement("span");
     c.className = "chip" + (nuevos.has(n) ? " nuevo" : ""); c.draggable = true; c.dataset.nombre = n;
-    c.innerHTML = `<span class="nom">${esc(n)}</span><button type="button" title="A la Clara" data-l="clara">◻</button><button type="button" title="A la Oscura" data-l="oscura">◼</button>`;
+    c.innerHTML = `${IDS[n] in FOTOS ? `<img src="/jugadores/${IDS[n]}/foto_mini?v=${FOTOS[IDS[n]]}" alt="" style="width:22px;height:22px;border-radius:50%;object-fit:cover;margin:0 .35rem 0 -.5rem">` : ""}<span class="nom">${esc(n)}</span><button type="button" title="A la Clara" data-l="clara">◻</button><button type="button" title="A la Oscura" data-l="oscura">◼</button>`;
     pool.append(c);
   }
   if (filtro && !disponibles.length && ![...elegidos.keys()].some(n => n.toLowerCase() === filtro))
@@ -109,7 +137,7 @@ function dibujar() {
     const cont = $(`[data-filas="${l}"]`); cont.innerHTML = "";
     for (const [n, j] of elegidos) if (j.lado === l) {
       const f = document.createElement("div"); f.className = "fila"; f.draggable = true; f.dataset.nombre = n;
-      f.innerHTML = `<span class="avatar">${esc(iniciales(n))}</span>
+      f.innerHTML = `${avatar(n)}
         <span class="nombre" title="${esc(n)}">${esc(n)}${nuevos.has(n) ? ' <span class="pill" style="font-size:.7rem">nuevo</span>' : ""}</span>
         <input name="camiseta" placeholder="Nº" value="${esc(j.camiseta)}" aria-label="Camiseta de ${esc(n)}">
         <select name="transporte" aria-label="Transporte de ${esc(n)}"><option value="">¿Cómo viene?</option>${TRANSPORTES.map(t => `<option value="${t}" ${t === j.transporte ? "selected" : ""}>${ICONO[t] || ""} ${t}</option>`).join("")}</select>
@@ -122,7 +150,26 @@ function dibujar() {
     $(`[data-vacio="${l}"]`).style.display = k ? "none" : "";
   }
   const a = cuenta("clara"), b = cuenta("oscura");
+  pedirPronostico();
   $("#estado").textContent = a + b ? `${a} en la Clara · ${b} en la Oscura${a !== b ? " ⚠️ quedan desparejos" : ""}` : "Todavía no elegiste jugadores";
+}
+
+// Pronóstico en vivo: la fórmula está en pronostico.py, acá solo se pide
+let pedido = 0;
+async function pedirPronostico() {
+  const equipos = { clara: [], oscura: [] };
+  for (const [n, j] of elegidos) equipos[j.lado].push(n);
+  const card = $("#pron-card");
+  card.hidden = !(equipos.clara.length || equipos.oscura.length);
+  if (card.hidden) return;
+  const mio = ++pedido;
+  try {
+    const r = await fetch("{{ url_for('pronostico_en_vivo') }}", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(equipos) });
+    const p = await r.json();
+    if (mio !== pedido) return;   // llegó una respuesta vieja
+    $("#pc").textContent = p.clara; $("#po").textContent = p.oscura;
+    $("#bc").style.width = p.clara + "%"; $("#bo").style.width = p.oscura + "%";
+  } catch { /* sin pronóstico en vivo, se calcula igual al guardar */ }
 }
 
 // Guardar lo que se escribe en camiseta/transporte
@@ -165,7 +212,7 @@ $("#pool").addEventListener("dragover", e => e.preventDefault());
 $("#pool").addEventListener("drop", e => { e.preventDefault(); if (arrastrado) { elegidos.delete(arrastrado); dibujar(); } arrastrado = null; });
 
 $("#form").addEventListener("submit", e => {
-  if (!elegidos.size && !confirm("No elegiste jugadores. ¿Crear el partido igual?")) e.preventDefault();
+  if (!elegidos.size && !confirm("No elegiste jugadores. ¿Guardar el partido igual?")) e.preventDefault();
 });
 
 for (const j of INICIAL) { sumar(j.nombre, j.color); Object.assign(elegidos.get([...elegidos.keys()].at(-1)), { camiseta: j.camiseta || "", transporte: j.transporte || "" }); }

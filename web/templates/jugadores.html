@@ -1,13 +1,17 @@
 {% extends "base.html" %}
+{% from "_macros.html" import avatar with context %}
 {% block titulo %}Jugadores{% endblock %}
 {% block contenido %}
 <style>
   .alta { display: grid; grid-template-columns: 2fr 1.5fr auto; gap: .6rem; align-items: end; }
   @media (max-width: 600px) { .alta { grid-template-columns: 1fr; } }
   .podio { color: #b08900; }
+  .jug a { color: inherit; }
+  .barra-pct { display: inline-block; width: 46px; height: 6px; border-radius: 3px; background: var(--linea); vertical-align: middle; margin-left: .4rem; overflow: hidden; }
+  .barra-pct i { display: block; height: 100%; background: var(--verde); }
 </style>
 <h1>Jugadores</h1>
-<p class="sub">{{ jugadores | length }} en el plantel</p>
+<p class="sub">{{ jugadores | length }} en el plantel · PJ y PG cuentan los partidos con resultado cargado</p>
 <div class="card">
   <form method="post" class="alta">
     <div><label>Nombre</label><input name="nombre" required placeholder="Nombre y apellido"></div>
@@ -20,15 +24,17 @@
 {% else %}
 <div class="card" style="padding:.6rem 1rem; overflow-x:auto">
 <table class="tabla">
-  <tr><th>Jugador</th><th class="n">PJ</th><th class="n">Goles</th><th class="n">Asist.</th><th class="n">Rating</th></tr>
+  <tr><th>Jugador</th><th class="n" title="Partidos jugados">PJ</th><th class="n" title="Partidos ganados">PG</th><th class="n">Goles</th><th class="n">Asist.</th><th class="n">Rating</th><th></th></tr>
   {% for j in jugadores %}
   <tr>
-    <td><div class="jug"><span class="avatar">{{ (j.nombre.split()|map('first')|join|upper)[:2] }}</span>
-      <div><b>{{ j.nombre }}</b>{% if j.apodo %} <span style="color:var(--suave)">“{{ j.apodo }}”</span>{% endif %}</div></div></td>
-    <td class="n">{{ j.partidos }}</td>
-    <td class="n"><b>{{ j.goles }}</b>{% if loop.index <= 3 and j.goles %} <span class="podio">{{ ['🥇','🥈','🥉'][loop.index0] }}</span>{% endif %}</td>
+    <td><div class="jug">{{ avatar(j.id, j.nombre) }}
+      <div><a href="{{ url_for('editar_jugador', jid=j.id) }}"><b>{{ j.nombre }}</b></a>{% if j.apodo %} <span style="color:var(--suave)">“{{ j.apodo }}”</span>{% endif %}</div></div></td>
+    <td class="n">{{ j.jugados }}</td>
+    <td class="n" title="{{ (100 * j.ganados / j.jugados) | round | int if j.jugados else 0 }}% ganados"><b>{{ j.ganados }}</b>{% if j.jugados %}<span class="barra-pct"><i style="width:{{ 100 * j.ganados / j.jugados }}%"></i></span>{% endif %}</td>
+    <td class="n">{{ j.goles }}</td>
     <td class="n">{{ j.asistencias }}</td>
     <td class="n">{{ ('⭐ %s' % j.rating) if j.rating else '–' }}</td>
+    <td class="n" style="width:1%"><a class="btn sec chico" href="{{ url_for('editar_jugador', jid=j.id) }}">Editar</a></td>
   </tr>
   {% endfor %}
 </table></div>
