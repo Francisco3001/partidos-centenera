@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% block titulo %}Nuevo partido{% endblock %}
+{% block contenido %}
+<style>
+  .buscador { display: flex; gap: .6rem; margin-bottom: .9rem; }
+  .buscador .btn { white-space: nowrap; }
+  .pool { display: flex; flex-wrap: wrap; gap: .5rem; min-height: 2.4rem; }
+  .chip { display: inline-flex; align-items: center; gap: .1rem; background: var(--fondo); border: 1px solid var(--linea); border-radius: 999px; padding: .15rem .2rem .15rem .75rem; font-weight: 500; user-select: none; cursor: grab; }
+  .chip:hover { border-color: #c9d1c5; background: #eef1eb; }
+  .chip .nom { padding-right: .35rem; cursor: pointer; }
+  .chip button { border: 0; background: none; cursor: pointer; padding: .3rem; border-radius: 50%; display: grid; place-items: center; }
+  .chip button:hover { background: rgba(0,0,0,.07); }
+  .chip.nuevo { border-style: dashed; }
+  .ayuda { color: var(--suave); font-size: .88rem; margin: .7rem 0 0; }
+  .equipo { transition: outline-color .15s; outline: 3px dashed transparent; outline-offset: -3px; }
+  .equipo.sobre { outline-color: var(--verde); }
+  .fila { display: grid; grid-template-columns: auto 1fr 74px 132px auto; align-items: center; gap: .5rem; padding: .45rem 0; border-bottom: 1px solid rgba(0,0,0,.07); cursor: grab; }
+  .equipo.oscura .fila { border-color: rgba(255,255,255,.08); }
+  .fila:last-child { border-bottom: 0; }
+  .fila input, .fila select { padding: .4rem .5rem; font-size: .9rem; }
+  .fila .nombre { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fila .acc { display: flex; }
+  .placeholder { opacity: .6; font-size: .92rem; text-align: center; padding: 1.4rem .5rem; border: 2px dashed currentColor; border-radius: 10px; }
+  .pie { position: sticky; bottom: 0; background: rgba(243,245,240,.92); backdrop-filter: blur(6px); padding: .9rem 0; display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; border-top: 1px solid var(--linea); }
+  .pie .estado { color: var(--suave); }
+  @media (max-width: 520px) { .fila { grid-template-columns: auto 1fr auto; } .fila input, .fila select { grid-column: 2 / 3; } }
+</style>
+
+<h1>Nuevo partido</h1>
+<p class="sub">Armá el partido y los equipos. El resultado se carga después, desde la página del partido.</p>
+
+<form method="post" id="form">
+  <div class="card">
+    <h2>📅 Cuándo y dónde</h2>
+    <div class="campos">
+      <div><label for="fh">Fecha y hora</label><input id="fh" type="datetime-local" name="fecha_hora" required value="{{ f.get('fecha_hora','') }}"></div>
+      <div><label for="lu">Lugar</label><input id="lu" name="lugar" required placeholder="Ej: Cancha de Centenera" value="{{ f.get('lugar','') }}"></div>
+      <div><label for="co">Costo de la cancha ($)</label><input id="co" type="number" step="1" min="0" name="costo" placeholder="0" value="{{ f.get('costo','') }}"></div>
+    </div>
+    <div style="margin-top:1rem"><label for="no">Notas</label><textarea id="no" name="notas" rows="2" placeholder="Opcional">{{ f.get('notas','') }}</textarea></div>
+  </div>
+
+  <div class="card">
+    <h2>👥 ¿Quiénes juegan?</h2>
+    <div class="buscador">
+      <input id="buscar" placeholder="Buscar o escribir un jugador nuevo y apretar Enter" autocomplete="off">
+      <button type="button" class="btn sec" id="sortear" title="Reparte a todos los elegidos al azar">🎲 Sortear</button>
+    </div>
+    <div class="pool" id="pool"></div>
+    <p class="ayuda">Tocá un nombre para sumarlo al equipo con menos jugadores, o usá ◻ / ◼ para elegir Clara u Oscura. También podés arrastrarlos de un equipo al otro.</p>
+  </div>
+
+  <div class="equipos">
+    {% for lado, nombre in EQUIPOS.items() %}
+    <section class="equipo {{ lado }}" data-lado="{{ lado }}">
+      <div class="cab"><h2><span class="camiseta"></span> {{ nombre }}</h2><span class="cant" data-cant="{{ lado }}">0 jugadores</span></div>
+      <div class="filas" data-filas="{{ lado }}"></div>
+      <div class="placeholder" data-vacio="{{ lado }}">Sumá jugadores a la {{ nombre }}</div>
+    </section>
+    {% endfor %}
+  </div>
+
+  <div class="pie">
+    <span class="estado" id="estado"></span>
+    <button class="btn">Crear partido</button>
+  </div>
+</form>
+
+<script>
+const EXISTENTES = {{ nombres | tojson }};
+const INICIAL = {{ seleccion | tojson }};
+const TRANSPORTES = {{ TRANSPORTES | tojson }};
+const ICONO = { "auto": "🚗", "moto": "🏍️", "bici": "🚲", "colectivo": "🚌", "a pie": "🚶" };
+const NOMBRE_EQ = { clara: "Clara", oscura: "Oscura" };
+
+const elegidos = new Map();   // nombre -> {lado, camiseta, transporte}
+const nuevos = new Set();      // nombres escritos que no existían
+const $ = (s, r = document) => r.querySelector(s);
+const iniciales = n => n.split(/\s+/).map(p => p[0]).join("").slice(0, 2).toUpperCase();
+const cuenta = l => [...elegidos.values()].filter(j => j.lado === l).length;
+const esc = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function sumar(nombre, lado) {
+  nombre = nombre.trim(); if (!nombre) return;
+  const existe = EXISTENTES.find(n => n.toLowerCase() === nombre.toLowerCase());
+  if (existe) nombre = existe; else nuevos.add(nombre);
+  const ya = [...elegidos.keys()].find(n => n.toLowerCase() === nombre.toLowerCase());
+  if (ya) { elegidos.get(ya).lado = lado || elegidos.get(ya).lado; }
+  else elegidos.set(nombre, { lado: lado || (cuenta("clara") <= cuenta("oscura") ? "clara" : "oscura"), camiseta: "", transporte: "" });
+  dibujar();
+}
+
+function dibujar() {
+  const filtro = $("#buscar").value.trim().toLowerCase();
+  const pool = $("#pool"); pool.innerHTML = "";
+  const disponibles = [...EXISTENTES, ...nuevos].filter(n => !elegidos.has(n) && n.toLowerCase().includes(filtro));
+  for (const n of disponibles) {
+    const c = document.createElement("span");
+    c.className = "chip" + (nuevos.has(n) ? " nuevo" : ""); c.draggable = true; c.dataset.nombre = n;
+    c.innerHTML = `<span class="nom">${esc(n)}</span><button type="button" title="A la Clara" data-l="clara">◻</button><button type="button" title="A la Oscura" data-l="oscura">◼</button>`;
+    pool.append(c);
+  }
+  if (filtro && !disponibles.length && ![...elegidos.keys()].some(n => n.toLowerCase() === filtro))
+    pool.innerHTML = `<span class="ayuda" style="margin:0">Enter para sumar a <b>${esc($("#buscar").value.trim())}</b> como jugador nuevo</span>`;
+  else if (!disponibles.length && !filtro)
+    pool.innerHTML = `<span class="ayuda" style="margin:0">${EXISTENTES.length ? "Ya elegiste a todos." : "Todavía no hay jugadores: escribí un nombre y apretá Enter."}</span>`;
+
+  for (const l of ["clara", "oscura"]) {
+    const cont = $(`[data-filas="${l}"]`); cont.innerHTML = "";
+    for (const [n, j] of elegidos) if (j.lado === l) {
+      const f = document.createElement("div"); f.className = "fila"; f.draggable = true; f.dataset.nombre = n;
+      f.innerHTML = `<span class="avatar">${esc(iniciales(n))}</span>
+        <span class="nombre" title="${esc(n)}">${esc(n)}${nuevos.has(n) ? ' <span class="pill" style="font-size:.7rem">nuevo</span>' : ""}</span>
+        <input name="camiseta" placeholder="Nº" value="${esc(j.camiseta)}" aria-label="Camiseta de ${esc(n)}">
+        <select name="transporte" aria-label="Transporte de ${esc(n)}"><option value="">¿Cómo viene?</option>${TRANSPORTES.map(t => `<option value="${t}" ${t === j.transporte ? "selected" : ""}>${ICONO[t] || ""} ${t}</option>`).join("")}</select>
+        <span class="acc"><button type="button" class="link-btn" data-mover title="Pasar a la ${NOMBRE_EQ[l === "clara" ? "oscura" : "clara"]}">⇄</button><button type="button" class="link-btn" data-quitar title="Sacar">✕</button></span>
+        <input type="hidden" name="nombre" value="${esc(n)}"><input type="hidden" name="color" value="${l}">`;
+      cont.append(f);
+    }
+    const k = cuenta(l);
+    $(`[data-cant="${l}"]`).textContent = `${k} jugador${k === 1 ? "" : "es"}`;
+    $(`[data-vacio="${l}"]`).style.display = k ? "none" : "";
+  }
+  const a = cuenta("clara"), b = cuenta("oscura");
+  $("#estado").textContent = a + b ? `${a} en la Clara · ${b} en la Oscura${a !== b ? " ⚠️ quedan desparejos" : ""}` : "Todavía no elegiste jugadores";
+}
+
+// Guardar lo que se escribe en camiseta/transporte
+document.addEventListener("input", e => {
+  const f = e.target.closest(".fila"); if (!f) return;
+  const j = elegidos.get(f.dataset.nombre); j[e.target.name] = e.target.value;
+});
+document.addEventListener("click", e => {
+  const chip = e.target.closest(".chip");
+  if (chip) { sumar(chip.dataset.nombre, e.target.dataset.l); $("#buscar").focus(); return; }
+  const f = e.target.closest(".fila"); if (!f) return;
+  const j = elegidos.get(f.dataset.nombre);
+  if (e.target.closest("[data-mover]")) { j.lado = j.lado === "clara" ? "oscura" : "clara"; dibujar(); }
+  if (e.target.closest("[data-quitar]")) { elegidos.delete(f.dataset.nombre); dibujar(); }
+});
+$("#buscar").addEventListener("input", dibujar);
+$("#buscar").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  const v = e.target.value.trim(); if (!v) return;
+  const visibles = [...document.querySelectorAll("#pool .chip")];
+  sumar(visibles.length === 1 ? visibles[0].dataset.nombre : v);
+  e.target.value = ""; dibujar();
+});
+$("#sortear").addEventListener("click", () => {
+  const ns = [...elegidos.keys()].sort(() => Math.random() - .5);
+  ns.forEach((n, i) => elegidos.get(n).lado = i % 2 ? "oscura" : "clara");
+  dibujar();
+});
+
+// Arrastrar y soltar
+let arrastrado = null;
+document.addEventListener("dragstart", e => { const t = e.target.closest?.("[data-nombre]"); if (t) { arrastrado = t.dataset.nombre; e.dataTransfer.effectAllowed = "move"; } });
+document.querySelectorAll(".equipo").forEach(eq => {
+  eq.addEventListener("dragover", e => { if (arrastrado) { e.preventDefault(); eq.classList.add("sobre"); } });
+  eq.addEventListener("dragleave", () => eq.classList.remove("sobre"));
+  eq.addEventListener("drop", e => { e.preventDefault(); eq.classList.remove("sobre"); if (arrastrado) sumar(arrastrado, eq.dataset.lado); arrastrado = null; });
+});
+$("#pool").addEventListener("dragover", e => e.preventDefault());
+$("#pool").addEventListener("drop", e => { e.preventDefault(); if (arrastrado) { elegidos.delete(arrastrado); dibujar(); } arrastrado = null; });
+
+$("#form").addEventListener("submit", e => {
+  if (!elegidos.size && !confirm("No elegiste jugadores. ¿Crear el partido igual?")) e.preventDefault();
+});
+
+for (const j of INICIAL) { sumar(j.nombre, j.color); Object.assign(elegidos.get([...elegidos.keys()].at(-1)), { camiseta: j.camiseta || "", transporte: j.transporte || "" }); }
+dibujar();
+</script>
+{% endblock %}

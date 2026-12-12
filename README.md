@@ -6,16 +6,25 @@ docker compose up -d --build
 docker exec -it partidos-db psql -U futbol -d partidos
 ```
 
-El esquema (`init/01_schema.sql`) se crea solo la primera vez. Si lo cambiás, recreá el volumen: `docker compose down -v && docker compose up -d --build` (borra los datos).
+## Interfaz web
+`docker compose up -d --build` también levanta la web (`web/`, Flask) en http://localhost:8000:
+ver partidos, detalle de cada partido y jugadores con totales. Solo escucha en la propia compu.
+
+La carga va en dos pasos:
+1. **+ Nuevo partido**: fecha, lugar, cancha, jugadores de la Clara y de la Oscura (camiseta, transporte). Si un nombre no existe, lo crea.
+   Después se pueden sumar o sacar jugadores desde la página del partido.
+2. **Cargar resultado** (en la página del partido): goles de cada equipo, goles y asistencias de cada jugador y link al video.
+
+El esquema (`init/01_schema.sql`) se crea solo la primera vez. Para una base que ya tiene datos, los cambios de esquema están en `migraciones/` (se corren una vez, en orden). Si lo cambiás, recreá el volumen: `docker compose down -v && docker compose up -d --build` (borra los datos).
 
 ## Tablas
 - `jugadores`: nombre, apodo.
 - `partidos`: fecha y hora, lugar, costo de la cancha, link al video (opcional).
-- `equipos`: lado A/B de cada partido, nombre, goles (resultado) y pronóstico de victoria en %.
-- `participaciones`: jugador en un partido: lado (A/B), camiseta, goles, asistencias, transporte.
+- `equipos`: id, partido al que pertenece, color (enum `color_equipo`: `clara` u `oscura`), goles (resultado) y pronóstico de victoria en % (se calcula automáticamente).
+- `participaciones`: jugador en un equipo de un partido: camiseta, goles, asistencias, transporte. Es lo que arma la lista de jugadores de cada equipo.
 - `ratings`: varios puntajes (0 a 10) por participación, con autor opcional.
 
-Vistas: `resultados` (marcador, pronóstico, cantidad de jugadores y goles sumados de los jugadores) y `estadisticas_jugador` (lista de ratings y promedio).
+Vistas: `equipos_jugadores` (cada equipo con la lista de ids de sus jugadores), `resultados` (marcador, pronóstico, cantidad de jugadores y goles sumados de los jugadores) y `estadisticas_jugador` (lista de ratings y promedio).
 
 ## Reglas
 - Un jugador no puede estar en los dos equipos del mismo partido.
@@ -24,13 +33,17 @@ Vistas: `resultados` (marcador, pronóstico, cantidad de jugadores y goles sumad
 ## Ejemplo de carga
 ```sql
 BEGIN;
-INSERT INTO partidos (fecha_hora, lugar, costo_cancha, video_url)
-VALUES ('2026-12-10 21:00-03', 'Cancha X', 48000, NULL) RETURNING id;   -- supongamos 1
-INSERT INTO equipos (partido_id, lado, nombre, goles, pronostico_victoria)
-VALUES (1, 'A', 'Blancos', 4, 55), (1, 'B', 'Negros', 3, 45);           
-INSERT INTO participaciones (partido_id, lado, jugador_id, camiseta, goles, asistencias, transporte)
-VALUES (1, 'A', 1, '10', 2, 1, 'bici'), ... ;
+INSERT INTO partidos (fecha_hora, lugar, costo_cancha)
+VALUES ('2026-12-10 21:00-03', 'Cancha X', 48000) RETURNING id;          -- supongamos 1
+INSERT INTO equipos (partido_id, color) VALUES (1, 'clara'), (1, 'oscura') RETURNING id;  -- supongamos 1 y 2
+INSERT INTO participaciones (partido_id, equipo_id, jugador_id, camiseta, transporte)
+VALUES (1, 1, 1, '10', 'bici'), (1, 2, 2, NULL, 'auto');
 COMMIT;
 
-INSERT INTO ratings (participacion_id, puntaje, autor) VALUES (1, 7.5, 'Juan'), (1, 8, 'Pedro');
+-- Resultado
+UPDATE equipos SET goles = 4 WHERE id = 1;
+UPDATE participaciones SET goles = 2, asistencias = 1 WHERE id = 1;
+INSERT INTO ratings (participacion_id, puntaje, autor) VALUES (1, 7.5, 'Juan');
+
+SELECT * FROM equipos_jugadores WHERE partido_id = 1;   -- {1} y {2}
 ```
