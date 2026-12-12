@@ -73,6 +73,11 @@ def partido(pid):
         p = c.execute("SELECT * FROM partidos WHERE id = %s", (pid,)).fetchone()
         if not p:
             return "No existe ese partido", 404
+        # Partidos viejos sin pronóstico: se calcula al abrirlos (si no tienen resultado)
+        if c.execute("""SELECT 1 FROM equipos WHERE partido_id = %s
+                        HAVING bool_and(goles IS NULL) AND bool_or(pronostico_victoria IS NULL)""",
+                     (pid,)).fetchone():
+            actualizar_pronostico(c, pid)
         equipos = {e["color"]: e for e in c.execute(
             "SELECT * FROM resultados WHERE partido_id = %s", (pid,))}
         jugadores = c.execute(
