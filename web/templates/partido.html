@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros.html" import avatar with context %}
 {% block titulo %}Partido{% endblock %}
 {% block contenido %}
 <style>
@@ -39,11 +40,11 @@
 <div class="equipos">
   {% for lado, nombre in EQUIPOS.items() %}{% set e = equipos.get(lado, {}) %}
   <section class="equipo {{ lado }}">
-    <div class="cab"><h2><span class="camiseta"></span> {{ nombre }}</h2><span class="cant">{{ e.jugadores or 0 }} jugadores</span></div>
+    <div class="cab"><h2><span class="camiseta"></span> {{ nombre }}</h2>{% set k = e.jugadores or 0 %}<span class="cant">{{ k }} jugador{{ '' if k == 1 else 'es' }}</span></div>
     <table class="tabla">
       {% for j in jugadores if j.color == lado %}
       <tr>
-        <td><div class="jug"><span class="avatar">{{ (j.nombre.split()|map('first')|join|upper)[:2] }}</span>
+        <td><div class="jug">{{ avatar(j.jugador_id, j.nombre) }}
           <div><b>{{ j.nombre }}</b>{% if j.camiseta %} <span style="opacity:.7">#{{ j.camiseta }}</span>{% endif %}
           {% if j.transporte %}<div style="font-size:.82rem;opacity:.7">{{ j.transporte }}</div>{% endif %}</div></div></td>
         {% if jugado %}<td class="n" title="Goles / asistencias">{% if j.goles %}<span class="stat">⚽ {{ j.goles }}</span>{% endif %}{% if j.asistencias %} 🅰️ {{ j.asistencias }}{% endif %}</td>{% endif %}

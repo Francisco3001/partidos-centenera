@@ -68,6 +68,8 @@
 
 <script>
 const EXISTENTES = {{ nombres | tojson }};
+const IDS = {{ ids | tojson }};
+const FOTOS = {{ FOTOS | tojson }};
 const INICIAL = {{ seleccion | tojson }};
 const TRANSPORTES = {{ TRANSPORTES | tojson }};
 const ICONO = { "auto": "🚗", "moto": "🏍️", "bici": "🚲", "colectivo": "🚌", "a pie": "🚶" };
@@ -77,6 +79,10 @@ const elegidos = new Map();   // nombre -> {lado, camiseta, transporte}
 const nuevos = new Set();      // nombres escritos que no existían
 const $ = (s, r = document) => r.querySelector(s);
 const iniciales = n => n.split(/\s+/).map(p => p[0]).join("").slice(0, 2).toUpperCase();
+const avatar = n => {
+  const id = IDS[n];
+  return id in FOTOS ? `<img class="avatar" src="/jugadores/${id}/foto_mini?v=${FOTOS[id]}" alt="">` : `<span class="avatar">${esc(iniciales(n))}</span>`;
+};
 const cuenta = l => [...elegidos.values()].filter(j => j.lado === l).length;
 const esc = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -97,7 +103,7 @@ function dibujar() {
   for (const n of disponibles) {
     const c = document.createElement("span");
     c.className = "chip" + (nuevos.has(n) ? " nuevo" : ""); c.draggable = true; c.dataset.nombre = n;
-    c.innerHTML = `<span class="nom">${esc(n)}</span><button type="button" title="A la Clara" data-l="clara">◻</button><button type="button" title="A la Oscura" data-l="oscura">◼</button>`;
+    c.innerHTML = `${IDS[n] in FOTOS ? `<img src="/jugadores/${IDS[n]}/foto_mini?v=${FOTOS[IDS[n]]}" alt="" style="width:22px;height:22px;border-radius:50%;object-fit:cover;margin:0 .35rem 0 -.5rem">` : ""}<span class="nom">${esc(n)}</span><button type="button" title="A la Clara" data-l="clara">◻</button><button type="button" title="A la Oscura" data-l="oscura">◼</button>`;
     pool.append(c);
   }
   if (filtro && !disponibles.length && ![...elegidos.keys()].some(n => n.toLowerCase() === filtro))
@@ -109,7 +115,7 @@ function dibujar() {
     const cont = $(`[data-filas="${l}"]`); cont.innerHTML = "";
     for (const [n, j] of elegidos) if (j.lado === l) {
       const f = document.createElement("div"); f.className = "fila"; f.draggable = true; f.dataset.nombre = n;
-      f.innerHTML = `<span class="avatar">${esc(iniciales(n))}</span>
+      f.innerHTML = `${avatar(n)}
         <span class="nombre" title="${esc(n)}">${esc(n)}${nuevos.has(n) ? ' <span class="pill" style="font-size:.7rem">nuevo</span>' : ""}</span>
         <input name="camiseta" placeholder="Nº" value="${esc(j.camiseta)}" aria-label="Camiseta de ${esc(n)}">
         <select name="transporte" aria-label="Transporte de ${esc(n)}"><option value="">¿Cómo viene?</option>${TRANSPORTES.map(t => `<option value="${t}" ${t === j.transporte ? "selected" : ""}>${ICONO[t] || ""} ${t}</option>`).join("")}</select>

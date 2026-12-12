@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% from "_macros.html" import avatar with context %}
+{% block titulo %}Editar {{ j.nombre }}{% endblock %}
+{% block contenido %}
+<style>
+  .fotos { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 640px) { .fotos { grid-template-columns: 1fr; } }
+  .foto-box { border: 1px dashed #c9d1c5; border-radius: 12px; padding: 1rem; display: flex; gap: 1rem; align-items: center; }
+  .foto-box .prev { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; flex: none; background: var(--fondo); }
+  .foto-box .prev.rect { border-radius: 10px; width: 96px; height: 120px; display: grid; place-items: center; color: var(--suave); font-size: .8rem; text-align: center; }
+  .foto-box input[type=file] { padding: .4rem; font-size: .85rem; }
+  .chk { display: flex; gap: .4rem; align-items: center; font-weight: 500; margin-top: .5rem; color: var(--suave); }
+  .chk input { width: auto; }
+  .cab-jug { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.2rem; }
+  .cab-jug h1 { margin: 0; }
+</style>
+<p style="margin:0 0 .8rem"><a href="{{ url_for('jugadores') }}">← Jugadores</a></p>
+<div class="cab-jug">{{ avatar(j.id, j.nombre, grande=True) }}<h1>{{ j.nombre }}</h1></div>
+
+<form method="post" enctype="multipart/form-data" id="form">
+  <div class="card">
+    <h2>Datos</h2>
+    <div class="campos">
+      <div><label for="nom">Nombre</label><input id="nom" name="nombre" required value="{{ j.nombre }}"></div>
+      <div><label for="apo">Apodo</label><input id="apo" name="apodo" placeholder="Opcional" value="{{ j.apodo or '' }}"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Fotos</h2>
+    <div class="fotos">
+      <div>
+        <label>Mini foto (aparece al lado del nombre)</label>
+        <div class="foto-box">
+          {% if j.tiene_mini %}<img class="prev" id="prev-mini" src="{{ url_for('foto_jugador', jid=j.id, cual='foto_mini', v=FOTOS.get(j.id)) }}" alt="">
+          {% else %}<img class="prev" id="prev-mini" alt="" hidden>{% endif %}
+          <div style="flex:1">
+            <input type="file" name="foto_mini" id="mini" accept="image/*">
+            <p class="ayuda" style="margin:.4rem 0 0;color:var(--suave);font-size:.82rem">Se recorta al centro y se achica sola.</p>
+            {% if j.tiene_mini %}<button type="submit" form="quitar-foto_mini" class="btn sec chico" style="margin-top:.5rem">🗑 Quitar mini foto</button>{% endif %}
+          </div>
+        </div>
+      </div>
+      <div>
+        <label>Foto completa</label>
+        <div class="foto-box">
+          {% if j.tiene_foto %}<img class="prev rect" src="{{ url_for('foto_jugador', jid=j.id, cual='foto') }}" alt="" style="object-fit:cover">
+          {% else %}<div class="prev rect">Sin foto</div>{% endif %}
+          <div style="flex:1">
+            <input type="file" name="foto" id="completa" accept="image/*">
+            <p class="ayuda" style="margin:.4rem 0 0;color:var(--suave);font-size:.82rem">Se guarda tal cual. Si no hay mini foto, se arma una con esta.</p>
+            {% if j.tiene_foto %}<button type="submit" form="quitar-foto" class="btn sec chico" style="margin-top:.5rem">🗑 Quitar foto completa</button>{% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <button class="btn" id="guardar">Guardar cambios</button>
+  <a href="{{ url_for('jugadores') }}" style="margin-left:1rem">Cancelar</a>
+</form>
+
+{# Formularios aparte (no se pueden anidar dentro del de arriba) #}
+<form id="quitar-foto_mini" method="post" action="{{ url_for('quitar_foto', jid=j.id, cual='foto_mini') }}" onsubmit="return confirm('¿Quitar la mini foto?')"></form>
+<form id="quitar-foto" method="post" action="{{ url_for('quitar_foto', jid=j.id, cual='foto') }}" onsubmit="return confirm('¿Quitar la foto completa?')"></form>
+
+<div class="card" style="margin-top:2rem;border:1px solid #f1c9c5">
+  <h2 style="color:var(--rojo)">Borrar jugador</h2>
+  <p style="margin:0 0 .8rem;color:var(--suave)">
+    {% if j.partidos %}Jugó {{ j.partidos }} partido{{ '' if j.partidos == 1 else 's' }}: si lo borrás, también se saca de esos partidos (con sus goles y ratings).
+    {% else %}No jugó ningún partido todavía.{% endif %} No se puede deshacer.</p>
+  <form method="post" action="{{ url_for('borrar_jugador', jid=j.id) }}"
+        onsubmit="return confirm('¿Borrar a {{ j.nombre|replace("'", "")|e }}{{ ' y sacarlo de ' ~ j.partidos ~ ' partido(s)' if j.partidos }}? No se puede deshacer.')">
+    <button class="btn" style="background:var(--rojo)">Borrar a {{ j.nombre }}</button>
+  </form>
+</div>
+
+<script>
+// Recorta al centro en cuadrado y achica a 256 px, en el navegador
+const LADO = 256;
+async function miniDesde(file) {
+  const img = await createImageBitmap(file);
+  const s = Math.min(img.width, img.height);
+  const cv = Object.assign(document.createElement("canvas"), { width: LADO, height: LADO });
+  cv.getContext("2d").drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, LADO, LADO);
+  const blob = await new Promise(r => cv.toBlob(r, "image/jpeg", 0.85));
+  return new File([blob], "mini.jpg", { type: "image/jpeg" });
+}
+function ponerArchivo(input, file) {
+  const dt = new DataTransfer(); dt.items.add(file); input.files = dt.files;
+}
+const mini = document.getElementById("mini"), completa = document.getElementById("completa");
+const prev = document.getElementById("prev-mini"), tieneMini = {{ 'true' if j.tiene_mini else 'false' }};
+let procesando = false;
+async function usarParaMini(file) {
+  procesando = true;
+  try {
+    const m = await miniDesde(file);
+    ponerArchivo(mini, m);
+    prev.src = URL.createObjectURL(m); prev.hidden = false;
+  } catch { alert("No pude leer esa imagen."); mini.value = ""; }
+  procesando = false;
+}
+mini.addEventListener("change", () => { const f = mini.files[0]; if (f && f.name !== "mini.jpg") usarParaMini(f); });
+completa.addEventListener("change", () => { const f = completa.files[0]; if (f && !tieneMini && !mini.files.length) usarParaMini(f); });
+document.getElementById("form").addEventListener("submit", e => { if (procesando) { e.preventDefault(); alert("Esperá un segundo, estoy preparando la foto."); } });
+</script>
+{% endblock %}

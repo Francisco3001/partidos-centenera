@@ -1,0 +1,7 @@
+{% macro avatar(jid, nombre, grande=False) -%}
+{%- if jid in FOTOS -%}
+<img class="avatar{{ ' grande' if grande }}" src="{{ url_for('foto_jugador', jid=jid, cual='foto_mini', v=FOTOS[jid]) }}" alt="">
+{%- else -%}
+<span class="avatar{{ ' grande' if grande }}">{{ (nombre.split()|map('first')|join|upper)[:2] }}</span>
+{%- endif -%}
+{%- endmacro %}

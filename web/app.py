@@ -1,10 +1,11 @@
 import os
 import psycopg
 from psycopg.rows import dict_row
-from flask import Flask, render_template, request, redirect, url_for, flash
+from flask import Flask, Response, render_template, request, redirect, url_for, flash
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "dev")
+app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024  # fotos de hasta ~20 MB
 TZ = "America/Argentina/Buenos_Aires"
 EQUIPOS = {"clara": "Clara", "oscura": "Oscura"}
 
@@ -28,9 +29,16 @@ def num(v, tipo=int):
 TRANSPORTES = ["auto", "moto", "bici", "colectivo", "a pie"]
 
 
+def fotos_mini():
+    """id de jugador -> versión de su mini foto (para la URL), solo los que tienen."""
+    with db() as c:
+        return {r["id"]: r["v"] for r in c.execute(
+            "SELECT id, left(md5(foto_mini), 8) AS v FROM jugadores WHERE foto_mini IS NOT NULL")}
+
+
 @app.context_processor
 def globales():
-    return {"EQUIPOS": EQUIPOS, "TRANSPORTES": TRANSPORTES}
+    return {"EQUIPOS": EQUIPOS, "TRANSPORTES": TRANSPORTES, "FOTOS": fotos_mini()}
 
 
 @app.template_filter("fecha")
@@ -77,15 +85,25 @@ def partido(pid):
 def jugadores():
     with db() as c:
         filas = c.execute("""
+            WITH jugado AS (   -- solo partidos con resultado cargado
+                SELECT pa.jugador_id, pa.goles, pa.asistencias,
+                       e.goles > r.goles AS gano
+                FROM participaciones pa
+                JOIN equipos e ON e.id = pa.equipo_id
+                JOIN equipos r ON r.partido_id = e.partido_id AND r.id <> e.id
+                WHERE e.goles IS NOT NULL AND r.goles IS NOT NULL
+            )
             SELECT j.id, j.nombre, j.apodo,
-                   count(DISTINCT pa.id) AS partidos,
-                   coalesce(sum(pa.goles), 0) AS goles,
-                   coalesce(sum(pa.asistencias), 0) AS asistencias,
+                   count(x.jugador_id) AS jugados,
+                   count(*) FILTER (WHERE x.gano) AS ganados,
+                   coalesce(sum(x.goles), 0) AS goles,
+                   coalesce(sum(x.asistencias), 0) AS asistencias,
                    (SELECT round(avg(r.puntaje), 2) FROM ratings r
-                      JOIN participaciones x ON x.id = r.participacion_id
-                     WHERE x.jugador_id = j.id) AS rating
-            FROM jugadores j LEFT JOIN participaciones pa ON pa.jugador_id = j.id
-            GROUP BY j.id ORDER BY goles DESC, j.nombre""").fetchall()
+                      JOIN participaciones p ON p.id = r.participacion_id
+                     WHERE p.jugador_id = j.id) AS rating
+            FROM jugadores j LEFT JOIN jugado x ON x.jugador_id = j.id
+            GROUP BY j.id
+            ORDER BY ganados DESC, goles DESC, j.nombre""").fetchall()
     return render_template("jugadores.html", jugadores=filas)
 
 
@@ -99,6 +117,77 @@ def agregar_jugador():
     return redirect(url_for("jugadores"))
 
 
+def leer_imagen(campo):
+    """Devuelve (bytes, tipo) si se subió una imagen en ese campo, si no None."""
+    archivo = request.files.get(campo)
+    if not archivo or not archivo.filename:
+        return None
+    if not (archivo.mimetype or "").startswith("image/"):
+        raise ValueError("El archivo tiene que ser una imagen.")
+    return archivo.read(), archivo.mimetype
+
+
+@app.route("/jugadores/<int:jid>/editar", methods=["GET", "POST"])
+def editar_jugador(jid):
+    with db() as c:
+        j = c.execute("""SELECT id, nombre, apodo, foto_mini IS NOT NULL AS tiene_mini,
+                                foto IS NOT NULL AS tiene_foto,
+                                (SELECT count(*) FROM participaciones WHERE jugador_id = j.id) AS partidos
+                         FROM jugadores j WHERE id = %s""", (jid,)).fetchone()
+    if not j:
+        return "No existe ese jugador", 404
+    if request.method == "GET":
+        return render_template("editar_jugador.html", j=j)
+
+    f = request.form
+    nombre = f.get("nombre", "").strip()
+    if not nombre:
+        flash("El nombre no puede quedar vacío.")
+        return redirect(url_for("editar_jugador", jid=jid))
+    try:
+        mini, foto = leer_imagen("foto_mini"), leer_imagen("foto")
+        with db() as c, c.transaction():
+            c.execute("UPDATE jugadores SET nombre = %s, apodo = %s WHERE id = %s",
+                      (nombre, f.get("apodo", "").strip() or None, jid))
+            if mini:
+                c.execute("UPDATE jugadores SET foto_mini = %s, foto_mini_tipo = %s WHERE id = %s", (*mini, jid))
+            if foto:
+                c.execute("UPDATE jugadores SET foto = %s, foto_tipo = %s WHERE id = %s", (*foto, jid))
+    except (psycopg.Error, ValueError) as e:
+        flash(f"Error: {e}")
+        return redirect(url_for("editar_jugador", jid=jid))
+    return redirect(url_for("jugadores"))
+
+
+@app.post("/jugadores/<int:jid>/quitar/<any(foto_mini, foto):cual>")
+def quitar_foto(jid, cual):
+    with db() as c:
+        c.execute(f"UPDATE jugadores SET {cual} = NULL, {cual}_tipo = NULL WHERE id = %s", (jid,))
+    return redirect(url_for("editar_jugador", jid=jid))
+
+
+@app.post("/jugadores/<int:jid>/borrar")
+def borrar_jugador(jid):
+    # Lo saca también de los partidos en los que jugó (y sus ratings)
+    with db() as c, c.transaction():
+        c.execute("DELETE FROM participaciones WHERE jugador_id = %s", (jid,))
+        c.execute("DELETE FROM jugadores WHERE id = %s", (jid,))
+    return redirect(url_for("jugadores"))
+
+
+@app.get("/jugadores/<int:jid>/<any(foto_mini, foto):cual>")
+def foto_jugador(jid, cual):
+    with db() as c:
+        row = c.execute(f"SELECT {cual} AS datos, {cual}_tipo AS tipo FROM jugadores WHERE id = %s",
+                        (jid,)).fetchone()
+    if not row or row["datos"] is None:
+        return "Sin foto", 404
+    resp = Response(bytes(row["datos"]), mimetype=row["tipo"] or "image/jpeg")
+    # Con ?v=<hash> la URL cambia cuando cambia la foto, así que se puede cachear para siempre
+    resp.headers["Cache-Control"] = "public, max-age=31536000, immutable" if request.args.get("v") else "no-cache"
+    return resp
+
+
 def error_msg(e):
     if isinstance(e, psycopg.errors.UniqueViolation):
         return "Un jugador está cargado dos veces en el mismo partido."
@@ -107,6 +196,10 @@ def error_msg(e):
 
 def nombres_jugadores(c):
     return [r["nombre"] for r in c.execute("SELECT nombre FROM jugadores ORDER BY nombre")]
+
+
+def ids_por_nombre(c):
+    return {r["nombre"]: r["id"] for r in c.execute("SELECT id, nombre FROM jugadores")}
 
 
 def jugador_id(c, nombre):
@@ -136,9 +229,9 @@ def seleccion_del_form(f):
 @app.route("/partidos/nuevo", methods=["GET", "POST"])
 def nuevo_partido():
     with db() as c:
-        nombres = nombres_jugadores(c)
+        nombres, ids = nombres_jugadores(c), ids_por_nombre(c)
     if request.method == "GET":
-        return render_template("nuevo.html", nombres=nombres, f={}, seleccion=[])
+        return render_template("nuevo.html", nombres=nombres, ids=ids, f={}, seleccion=[])
 
     f = request.form
     seleccion = seleccion_del_form(f)
@@ -157,7 +250,7 @@ def nuevo_partido():
                 agregar_participacion(c, pid, j["nombre"], j["color"], j["camiseta"], j["transporte"])
     except (psycopg.Error, ValueError) as e:
         flash(error_msg(e))
-        return render_template("nuevo.html", nombres=nombres, f=f, seleccion=seleccion), 400
+        return render_template("nuevo.html", nombres=nombres, ids=ids, f=f, seleccion=seleccion), 400
     return redirect(url_for("partido", pid=pid))
 
 
