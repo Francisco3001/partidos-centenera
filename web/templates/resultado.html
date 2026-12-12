@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block titulo %}Resultado{% endblock %}
+{% block contenido %}
+<style>
+  .paso { display: inline-flex; align-items: center; border-radius: 10px; overflow: hidden; border: 1px solid var(--linea); background: #fff; }
+  .equipo.oscura .paso { background: var(--oscura-2); border-color: #3b4842; }
+  .paso button { border: 0; background: none; color: inherit; font: inherit; font-size: 1.1rem; width: 34px; height: 36px; cursor: pointer; }
+  .paso button:hover { background: rgba(0,0,0,.06); }
+  .equipo.oscura .paso button:hover { background: rgba(255,255,255,.08); }
+  .paso input { width: 44px; border: 0; text-align: center; padding: .3rem 0; border-radius: 0; font-weight: 700; background: transparent; -moz-appearance: textfield; }
+  .paso input::-webkit-inner-spin-button { -webkit-appearance: none; }
+  .paso.grande button { width: 48px; height: 56px; font-size: 1.5rem; }
+  .paso.grande input { width: 70px; font-size: 2rem; }
+  .marcador { display: grid; grid-template-columns: 1fr auto 1fr; gap: 1rem; align-items: center; text-align: center; }
+  .marcador .lado { font-weight: 700; margin-bottom: .5rem; display: flex; gap: .5rem; align-items: center; justify-content: center; }
+  .nota { color: var(--suave); font-size: .85rem; text-align: center; margin: .8rem 0 0; }
+  .equipo .tabla th:not(:first-child), .equipo .tabla td:not(:first-child) { text-align: center; width: 1%; white-space: nowrap; }
+  .pie { display: flex; gap: .8rem; align-items: center; margin-top: 1.2rem; }
+</style>
+{% set a = equipos.get('clara', {}) %}{% set b = equipos.get('oscura', {}) %}
+<p style="margin:0 0 .8rem"><a href="{{ url_for('partido', pid=p.id) }}">← Volver al partido</a></p>
+<h1>🏁 Resultado</h1>
+<p class="sub">{{ p.fecha_hora | fecha }} · {{ p.lugar }}</p>
+
+<form method="post">
+  <div class="card">
+    <div class="marcador">
+      {% for l in EQUIPOS %}{% set e = equipos.get(l, {}) %}
+      {% if l == 'oscura' %}<div style="font-size:1.6rem;font-weight:800;color:var(--suave)">–</div>{% endif %}
+      <div><div class="lado"><span class="camiseta {{ l }}"></span> {{ EQUIPOS[l] }}</div>
+        <span class="paso grande"><button type="button" data-d="-1">−</button><input type="number" min="0" name="goles_{{ l }}" data-total="{{ l }}" value="{{ e.goles if e.goles is not none else '' }}" placeholder="0"><button type="button" data-d="1">+</button></span></div>
+      {% endfor %}
+    </div>
+    <p class="nota">Se completa solo con los goles de los jugadores. Si hubo goles en contra, ajustalo a mano.</p>
+    <div style="margin-top:1rem"><label for="vid">🎥 Link al video</label><input id="vid" type="url" name="video_url" placeholder="https://…" value="{{ p.video_url or '' }}"></div>
+  </div>
+
+  <div class="equipos">
+    {% for l, nombre in EQUIPOS.items() %}
+    <section class="equipo {{ l }}">
+      <div class="cab"><h2><span class="camiseta"></span> {{ nombre }}</h2></div>
+      <table class="tabla">
+        <tr><th>Jugador</th><th>⚽ Goles</th><th>🅰️ Asist.</th></tr>
+        {% for j in jugadores if j.color == l %}
+        <tr><td><b>{{ j.nombre }}</b></td>
+          <td><span class="paso"><button type="button" data-d="-1">−</button><input type="number" min="0" name="g{{ j.id }}" data-gol="{{ l }}" value="{{ j.goles or 0 }}"><button type="button" data-d="1">+</button></span></td>
+          <td><span class="paso"><button type="button" data-d="-1">−</button><input type="number" min="0" name="a{{ j.id }}" value="{{ j.asistencias or 0 }}"><button type="button" data-d="1">+</button></span></td></tr>
+        {% else %}<tr><td colspan="3" style="opacity:.6;text-align:center;padding:1.5rem">Sin jugadores en este equipo</td></tr>{% endfor %}
+      </table>
+    </section>
+    {% endfor %}
+  </div>
+  <div class="pie"><button class="btn">Guardar resultado</button><a href="{{ url_for('partido', pid=p.id) }}">Cancelar</a></div>
+</form>
+
+<script>
+// El marcador sigue la suma de goles de los jugadores hasta que lo tocás a mano
+const manual = { A: false, B: false };
+document.querySelectorAll("[data-total]").forEach(t => { if (t.value !== "") manual[t.dataset.total] = true; });
+function recalcular() {
+  for (const l of ["clara", "oscura"]) {
+    if (manual[l]) continue;
+    const s = [...document.querySelectorAll(`[data-gol="${l}"]`)].reduce((a, i) => a + (+i.value || 0), 0);
+    const t = document.querySelector(`[data-total="${l}"]`); if (s || t.value !== "") t.value = s;
+  }
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-d]"); if (!b) return;
+  const i = b.parentElement.querySelector("input");
+  i.value = Math.max(0, (+i.value || 0) + +b.dataset.d);
+  i.dispatchEvent(new Event("input", { bubbles: true }));
+});
+document.addEventListener("input", e => {
+  if (e.target.dataset.total) manual[e.target.dataset.total] = true;
+  if (e.target.dataset.gol) recalcular();
+});
+</script>
+{% endblock %}

@@ -1,0 +1,215 @@
+import os
+import psycopg
+from psycopg.rows import dict_row
+from flask import Flask, render_template, request, redirect, url_for, flash
+
+app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", "dev")
+TZ = "America/Argentina/Buenos_Aires"
+EQUIPOS = {"clara": "Clara", "oscura": "Oscura"}
+
+
+def db():
+    return psycopg.connect(
+        host=os.environ.get("DB_HOST", "localhost"),
+        dbname=os.environ["POSTGRES_DB"],
+        user=os.environ["POSTGRES_USER"],
+        password=os.environ["POSTGRES_PASSWORD"],
+        options=f"-c timezone={TZ}",
+        row_factory=dict_row,
+    )
+
+
+def num(v, tipo=int):
+    v = (v or "").strip()
+    return tipo(v.replace(",", ".")) if v else None
+
+
+TRANSPORTES = ["auto", "moto", "bici", "colectivo", "a pie"]
+
+
+@app.context_processor
+def globales():
+    return {"EQUIPOS": EQUIPOS, "TRANSPORTES": TRANSPORTES}
+
+
+@app.template_filter("fecha")
+def fecha(d):
+    dias = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+    meses = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+    return f"{dias[d.weekday()]} {d.day} {meses[d.month - 1]} {d.year} · {d:%H:%M}"
+
+
+@app.template_filter("plata")
+def plata(v):
+    return "$" + f"{v:,.0f}".replace(",", ".")
+
+
+@app.get("/")
+def partidos():
+    with db() as c:
+        filas = c.execute(
+            "SELECT * FROM resultados ORDER BY fecha_hora DESC, partido_id, color"
+        ).fetchall()
+    lista = {}
+    for f in filas:
+        p = lista.setdefault(f["partido_id"], {**f, "equipos": {}})
+        p["equipos"][f["color"]] = f
+    return render_template("partidos.html", partidos=lista.values())
+
+
+@app.get("/partido/<int:pid>")
+def partido(pid):
+    with db() as c:
+        p = c.execute("SELECT * FROM partidos WHERE id = %s", (pid,)).fetchone()
+        if not p:
+            return "No existe ese partido", 404
+        equipos = {e["color"]: e for e in c.execute(
+            "SELECT * FROM resultados WHERE partido_id = %s", (pid,))}
+        jugadores = c.execute(
+            "SELECT * FROM estadisticas_jugador WHERE partido_id = %s ORDER BY color, goles DESC, nombre",
+            (pid,)).fetchall()
+        nombres = nombres_jugadores(c)
+    return render_template("partido.html", p=p, equipos=equipos, jugadores=jugadores, nombres=nombres)
+
+
+@app.get("/jugadores")
+def jugadores():
+    with db() as c:
+        filas = c.execute("""
+            SELECT j.id, j.nombre, j.apodo,
+                   count(DISTINCT pa.id) AS partidos,
+                   coalesce(sum(pa.goles), 0) AS goles,
+                   coalesce(sum(pa.asistencias), 0) AS asistencias,
+                   (SELECT round(avg(r.puntaje), 2) FROM ratings r
+                      JOIN participaciones x ON x.id = r.participacion_id
+                     WHERE x.jugador_id = j.id) AS rating
+            FROM jugadores j LEFT JOIN participaciones pa ON pa.jugador_id = j.id
+            GROUP BY j.id ORDER BY goles DESC, j.nombre""").fetchall()
+    return render_template("jugadores.html", jugadores=filas)
+
+
+@app.post("/jugadores")
+def agregar_jugador():
+    nombre = request.form.get("nombre", "").strip()
+    if nombre:
+        with db() as c:
+            c.execute("INSERT INTO jugadores (nombre, apodo) VALUES (%s, %s)",
+                      (nombre, request.form.get("apodo", "").strip() or None))
+    return redirect(url_for("jugadores"))
+
+
+def error_msg(e):
+    if isinstance(e, psycopg.errors.UniqueViolation):
+        return "Un jugador está cargado dos veces en el mismo partido."
+    return f"Error: {e}"
+
+
+def nombres_jugadores(c):
+    return [r["nombre"] for r in c.execute("SELECT nombre FROM jugadores ORDER BY nombre")]
+
+
+def jugador_id(c, nombre):
+    row = c.execute("SELECT id FROM jugadores WHERE lower(nombre) = lower(%s) ORDER BY id LIMIT 1",
+                    (nombre,)).fetchone()
+    return row["id"] if row else c.execute(
+        "INSERT INTO jugadores (nombre) VALUES (%s) RETURNING id", (nombre,)).fetchone()["id"]
+
+
+def agregar_participacion(c, pid, nombre, color, camiseta, transporte):
+    equipo = c.execute("SELECT id FROM equipos WHERE partido_id = %s AND color = %s",
+                       (pid, color if color in EQUIPOS else "clara")).fetchone()
+    c.execute(
+        """INSERT INTO participaciones (partido_id, equipo_id, jugador_id, camiseta, transporte)
+           VALUES (%s,%s,%s,%s,%s)""",
+        (pid, equipo["id"], jugador_id(c, nombre),
+         (camiseta or "").strip() or None, (transporte or "").strip() or None))
+
+
+# Paso 1: armar el partido (sin resultado)
+def seleccion_del_form(f):
+    """Jugadores elegidos en el armado: listas paralelas nombre/color/camiseta/transporte."""
+    filas = zip(f.getlist("nombre"), f.getlist("color"), f.getlist("camiseta"), f.getlist("transporte"))
+    return [dict(nombre=n.strip(), color=l, camiseta=c, transporte=t) for n, l, c, t in filas if n.strip()]
+
+
+@app.route("/partidos/nuevo", methods=["GET", "POST"])
+def nuevo_partido():
+    with db() as c:
+        nombres = nombres_jugadores(c)
+    if request.method == "GET":
+        return render_template("nuevo.html", nombres=nombres, f={}, seleccion=[])
+
+    f = request.form
+    seleccion = seleccion_del_form(f)
+    try:
+        with db() as c, c.transaction():
+            pid = c.execute(
+                f"""INSERT INTO partidos (fecha_hora, lugar, costo_cancha, notas)
+                    VALUES (%s::timestamp AT TIME ZONE '{TZ}', %s, %s, %s) RETURNING id""",
+                (f["fecha_hora"], f["lugar"].strip(), num(f.get("costo"), float),
+                 f.get("notas", "").strip() or None),
+            ).fetchone()["id"]
+            # Siempre Clara (A) contra Oscura (B); el pronóstico se calcula aparte
+            for color in EQUIPOS:
+                c.execute("INSERT INTO equipos (partido_id, color) VALUES (%s,%s)", (pid, color))
+            for j in seleccion:
+                agregar_participacion(c, pid, j["nombre"], j["color"], j["camiseta"], j["transporte"])
+    except (psycopg.Error, ValueError) as e:
+        flash(error_msg(e))
+        return render_template("nuevo.html", nombres=nombres, f=f, seleccion=seleccion), 400
+    return redirect(url_for("partido", pid=pid))
+
+
+# Sumar un jugador a un partido ya creado
+@app.post("/partido/<int:pid>/jugadores")
+def sumar_jugador(pid):
+    f = request.form
+    nombre = f.get("nombre", "").strip()
+    if nombre:
+        try:
+            with db() as c, c.transaction():
+                agregar_participacion(c, pid, nombre, f.get("color"), f.get("camiseta"), f.get("transporte"))
+        except psycopg.Error as e:
+            flash(error_msg(e))
+    return redirect(url_for("partido", pid=pid))
+
+
+@app.post("/participacion/<int:paid>/quitar")
+def quitar_jugador(paid):
+    with db() as c:
+        row = c.execute("DELETE FROM participaciones WHERE id = %s RETURNING partido_id", (paid,)).fetchone()
+    return redirect(url_for("partido", pid=row["partido_id"]) if row else url_for("partidos"))
+
+
+# Paso 2: cargar el resultado
+@app.route("/partido/<int:pid>/resultado", methods=["GET", "POST"])
+def resultado(pid):
+    with db() as c:
+        p = c.execute("SELECT * FROM partidos WHERE id = %s", (pid,)).fetchone()
+        if not p:
+            return "No existe ese partido", 404
+        equipos = {e["color"]: e for e in c.execute("SELECT * FROM equipos WHERE partido_id = %s", (pid,))}
+        jugadores = c.execute(
+            """SELECT pa.id, e.color, pa.goles, pa.asistencias, j.nombre
+               FROM participaciones pa JOIN jugadores j ON j.id = pa.jugador_id
+               JOIN equipos e ON e.id = pa.equipo_id
+               WHERE pa.partido_id = %s ORDER BY e.color, j.nombre""", (pid,)).fetchall()
+    if request.method == "GET":
+        return render_template("resultado.html", p=p, equipos=equipos, jugadores=jugadores)
+
+    f = request.form
+    try:
+        with db() as c, c.transaction():
+            for color in EQUIPOS:
+                c.execute("UPDATE equipos SET goles = %s WHERE partido_id = %s AND color = %s",
+                          (num(f.get(f"goles_{color}")), pid, color))
+            for j in jugadores:
+                c.execute("UPDATE participaciones SET goles = %s, asistencias = %s WHERE id = %s",
+                          (num(f.get(f"g{j['id']}")) or 0, num(f.get(f"a{j['id']}")) or 0, j["id"]))
+            c.execute("UPDATE partidos SET video_url = %s WHERE id = %s",
+                      (f.get("video_url", "").strip() or None, pid))
+    except (psycopg.Error, ValueError) as e:
+        flash(error_msg(e))
+        return redirect(url_for("resultado", pid=pid))
+    return redirect(url_for("partido", pid=pid))

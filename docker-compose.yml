@@ -18,5 +18,20 @@ services:
       timeout: 3s
       retries: 10
 
+  web:
+    build: ./web
+    container_name: partidos-web
+    restart: unless-stopped
+    environment:
+      DB_HOST: db
+      POSTGRES_DB: ${POSTGRES_DB:-partidos}
+      POSTGRES_USER: ${POSTGRES_USER:-futbol}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambiame}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:
