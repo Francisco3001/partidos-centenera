@@ -83,8 +83,7 @@ def partido(pid):
         jugadores = c.execute(
             "SELECT * FROM estadisticas_jugador WHERE partido_id = %s ORDER BY color, goles DESC, nombre",
             (pid,)).fetchall()
-        nombres = nombres_jugadores(c)
-    return render_template("partido.html", p=p, equipos=equipos, jugadores=jugadores, nombres=nombres)
+    return render_template("partido.html", p=p, equipos=equipos, jugadores=jugadores)
 
 
 # Una fila por jugador por partido con resultado cargado
@@ -360,21 +359,6 @@ def borrar_partido(pid):
     with db() as c:
         c.execute("DELETE FROM partidos WHERE id = %s", (pid,))   # se lleva equipos, participaciones y ratings
     return redirect(url_for("partidos"))
-
-
-# Sumar un jugador a un partido ya creado
-@app.post("/partido/<int:pid>/jugadores")
-def sumar_jugador(pid):
-    f = request.form
-    nombre = f.get("nombre", "").strip()
-    if nombre:
-        try:
-            with db() as c, c.transaction():
-                agregar_participacion(c, pid, nombre, f.get("color"), f.get("camiseta"), f.get("transporte"))
-                actualizar_pronostico(c, pid)
-        except psycopg.Error as e:
-            flash(error_msg(e))
-    return redirect(url_for("partido", pid=pid))
 
 
 @app.post("/participacion/<int:paid>/quitar")

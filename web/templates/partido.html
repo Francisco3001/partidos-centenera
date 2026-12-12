@@ -12,8 +12,6 @@
   .hero .medio { color: var(--suave); font-weight: 700; font-size: 1.4rem; }
   .datos { display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; justify-content: center; color: var(--suave); margin-top: 1rem; font-size: .95rem; }
   .acciones { display: flex; justify-content: center; gap: .6rem; flex-wrap: wrap; margin-top: 1.1rem; }
-  .sumar { display: grid; grid-template-columns: 2fr 1fr 1fr 1.3fr auto; gap: .6rem; align-items: end; }
-  @media (max-width: 720px) { .sumar { grid-template-columns: 1fr 1fr; } }
   .stat { font-weight: 700; }
 </style>
 {% set a = equipos.get('clara', {}) %}{% set b = equipos.get('oscura', {}) %}
@@ -63,15 +61,4 @@
   {% endfor %}
 </div>
 
-<div class="card" style="margin-top:1.2rem">
-  <h2>➕ Sumar a alguien al partido</h2>
-  <datalist id="nombres">{% for n in nombres %}<option value="{{ n }}">{% endfor %}</datalist>
-  <form method="post" action="{{ url_for('sumar_jugador', pid=p.id) }}" class="sumar">
-    <div><label>Jugador</label><input name="nombre" list="nombres" required placeholder="Nombre"></div>
-    <div><label>Equipo</label><select name="color">{% for l, n in EQUIPOS.items() %}<option value="{{ l }}">{{ n }}</option>{% endfor %}</select></div>
-    <div><label>Camiseta</label><input name="camiseta" placeholder="Nº"></div>
-    <div><label>Transporte</label><select name="transporte"><option value="">—</option>{% for t in TRANSPORTES %}<option>{{ t }}</option>{% endfor %}</select></div>
-    <div><button class="btn">Sumar</button></div>
-  </form>
-</div>
 {% endblock %}
