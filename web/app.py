@@ -73,51 +73,64 @@ def partido(pid):
         p = c.execute("SELECT * FROM partidos WHERE id = %s", (pid,)).fetchone()
         if not p:
             return "No existe ese partido", 404
-        # Partidos viejos sin pronóstico: se calcula al abrirlos (si no tienen resultado)
-        if c.execute("""SELECT 1 FROM equipos WHERE partido_id = %s
-                        HAVING bool_and(goles IS NULL) AND bool_or(pronostico_victoria IS NULL)""",
+        # Partidos sin pronóstico guardado: se calcula al abrirlos
+        if c.execute("SELECT 1 FROM equipos WHERE partido_id = %s AND pronostico_victoria IS NULL",
                      (pid,)).fetchone():
             actualizar_pronostico(c, pid)
+        hoy = pronostico_de(c, pid)   # "si se jugara hoy": con todos los datos
         equipos = {e["color"]: e for e in c.execute(
             "SELECT * FROM resultados WHERE partido_id = %s", (pid,))}
         jugadores = c.execute(
             "SELECT * FROM estadisticas_jugador WHERE partido_id = %s ORDER BY color, goles DESC, nombre",
             (pid,)).fetchall()
-    return render_template("partido.html", p=p, equipos=equipos, jugadores=jugadores)
+    return render_template("partido.html", p=p, equipos=equipos, jugadores=jugadores, hoy=hoy)
 
 
 # Una fila por jugador por partido con resultado cargado
 JUGADO = """
-    SELECT pa.jugador_id, pa.goles, pa.asistencias,
+    SELECT pa.jugador_id, pa.goles, pa.asistencias, p.fecha_hora,
            e.goles > r.goles AS gano, e.goles = r.goles AS empato
     FROM participaciones pa
+    JOIN partidos p ON p.id = pa.partido_id
     JOIN equipos e ON e.id = pa.equipo_id
     JOIN equipos r ON r.partido_id = e.partido_id AND r.id <> e.id
     WHERE e.goles IS NOT NULL AND r.goles IS NOT NULL"""
 
 
-def historiales(c):
-    """id de jugador -> Historial (ganados, empatados, jugados)."""
+def historiales(c, antes_de=None):
+    """id de jugador -> Historial (ganados, empatados, jugados).
+    Con antes_de, cuenta solo los partidos anteriores a esa fecha."""
     return {r["jugador_id"]: Historial(r["g"], r["e"], r["j"]) for r in c.execute(f"""
         SELECT jugador_id, count(*) FILTER (WHERE gano) AS g,
                count(*) FILTER (WHERE empato) AS e, count(*) AS j
-        FROM ({JUGADO}) x GROUP BY jugador_id""")}
+        FROM ({JUGADO}) x WHERE %(antes)s::timestamptz IS NULL OR fecha_hora < %(antes)s
+        GROUP BY jugador_id""", {"antes": antes_de})}
 
 
-def actualizar_pronostico(c, pid):
-    """Recalcula el % de cada equipo mientras el partido no tenga resultado."""
-    equipos = c.execute("SELECT id, color, goles FROM equipos WHERE partido_id = %s", (pid,)).fetchall()
-    if any(e["goles"] is not None for e in equipos):
-        return
-    hist = historiales(c)
+def pronostico_de(c, pid, antes_de=None):
+    """(% clara, % oscura) del partido, con los datos hasta antes_de (o todos)."""
+    hist = historiales(c, antes_de)
     por_color = {color: [] for color in EQUIPOS}
     for r in c.execute("""SELECT e.color, pa.jugador_id FROM participaciones pa
                           JOIN equipos e ON e.id = pa.equipo_id WHERE pa.partido_id = %s""", (pid,)):
         por_color[r["color"]].append(hist.get(r["jugador_id"], Historial()))
-    pc, po = pronosticar(por_color["clara"], por_color["oscura"])
+    return pronosticar(por_color["clara"], por_color["oscura"])
+
+
+def actualizar_pronostico(c, pid):
+    """Guarda el pronóstico "cuando se jugó": con los partidos anteriores a su fecha."""
+    fecha = c.execute("SELECT fecha_hora FROM partidos WHERE id = %s", (pid,)).fetchone()["fecha_hora"]
+    pc, po = pronostico_de(c, pid, antes_de=fecha)
     for color, pct in (("clara", pc), ("oscura", po)):
         c.execute("UPDATE equipos SET pronostico_victoria = %s WHERE partido_id = %s AND color = %s",
                   (pct, pid, color))
+
+
+def recalcular_pronosticos(c, desde=None):
+    """Un cambio en un partido mueve el pronóstico de los que vienen después."""
+    for r in c.execute("SELECT id FROM partidos WHERE %(d)s::timestamptz IS NULL OR fecha_hora >= %(d)s",
+                       {"d": desde}).fetchall():
+        actualizar_pronostico(c, r["id"])
 
 
 @app.post("/pronostico")
@@ -213,11 +226,13 @@ def quitar_foto(jid, cual):
 def borrar_jugador(jid):
     # Lo saca también de los partidos en los que jugó (y sus ratings)
     with db() as c, c.transaction():
-        partidos = [r["partido_id"] for r in c.execute(
-            "DELETE FROM participaciones WHERE jugador_id = %s RETURNING partido_id", (jid,))]
+        desde = c.execute("""SELECT min(p.fecha_hora) AS f FROM participaciones pa
+                               JOIN partidos p ON p.id = pa.partido_id WHERE pa.jugador_id = %s""",
+                          (jid,)).fetchone()["f"]
+        c.execute("DELETE FROM participaciones WHERE jugador_id = %s", (jid,))
         c.execute("DELETE FROM jugadores WHERE id = %s", (jid,))
-        for pid in partidos:
-            actualizar_pronostico(c, pid)
+        if desde:
+            recalcular_pronosticos(c, desde)
     return redirect(url_for("jugadores"))
 
 
@@ -294,7 +309,8 @@ def nuevo_partido():
                 c.execute("INSERT INTO equipos (partido_id, color) VALUES (%s,%s)", (pid, color))
             for j in seleccion:
                 agregar_participacion(c, pid, j["nombre"], j["color"], j["camiseta"], j["transporte"])
-            actualizar_pronostico(c, pid)
+            recalcular_pronosticos(c, c.execute("SELECT fecha_hora FROM partidos WHERE id = %s",
+                                                (pid,)).fetchone()["fecha_hora"])
     except (psycopg.Error, ValueError) as e:
         flash(error_msg(e))
         return render_template("nuevo.html", nombres=nombres, ids=ids, f=f, seleccion=seleccion), 400
@@ -347,7 +363,8 @@ def editar_partido(pid):
                      (j["camiseta"] or "").strip() or None, (j["transporte"] or "").strip() or None))
             c.execute("DELETE FROM participaciones WHERE partido_id = %s AND NOT (jugador_id = ANY(%s))",
                       (pid, quedan))
-            actualizar_pronostico(c, pid)
+            nueva = c.execute("SELECT fecha_hora FROM partidos WHERE id = %s", (pid,)).fetchone()["fecha_hora"]
+            recalcular_pronosticos(c, min(nueva, p["fecha_hora"]))
     except (psycopg.Error, ValueError) as e:
         flash(error_msg(e))
         return render_template("nuevo.html", f=f, seleccion=seleccion, **ctx), 400
@@ -356,8 +373,11 @@ def editar_partido(pid):
 
 @app.post("/partido/<int:pid>/borrar")
 def borrar_partido(pid):
-    with db() as c:
-        c.execute("DELETE FROM partidos WHERE id = %s", (pid,))   # se lleva equipos, participaciones y ratings
+    with db() as c, c.transaction():
+        row = c.execute("DELETE FROM partidos WHERE id = %s RETURNING fecha_hora",   # se lleva equipos,
+                        (pid,)).fetchone()                                         # participaciones y ratings
+        if row:
+            recalcular_pronosticos(c, row["fecha_hora"])
     return redirect(url_for("partidos"))
 
 
@@ -366,7 +386,8 @@ def quitar_jugador(paid):
     with db() as c, c.transaction():
         row = c.execute("DELETE FROM participaciones WHERE id = %s RETURNING partido_id", (paid,)).fetchone()
         if row:
-            actualizar_pronostico(c, row["partido_id"])
+            recalcular_pronosticos(c, c.execute("SELECT fecha_hora FROM partidos WHERE id = %s",
+                                                (row["partido_id"],)).fetchone()["fecha_hora"])
     return redirect(url_for("partido", pid=row["partido_id"]) if row else url_for("partidos"))
 
 
@@ -395,6 +416,7 @@ def resultado(pid):
             for j in jugadores:
                 c.execute("UPDATE participaciones SET goles = %s, asistencias = %s WHERE id = %s",
                           (num(f.get(f"g{j['id']}")) or 0, num(f.get(f"a{j['id']}")) or 0, j["id"]))
+            recalcular_pronosticos(c, p["fecha_hora"])
             c.execute("UPDATE partidos SET video_url = %s WHERE id = %s",
                       (f.get("video_url", "").strip() or None, pid))
     except (psycopg.Error, ValueError) as e:
