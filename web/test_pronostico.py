@@ -20,6 +20,12 @@ class TestPronostico(unittest.TestCase):
     def test_empate_cuenta_medio(self):
         self.assertEqual(ratio(Historial(empatados=2, jugados=2)), 0.5)
 
+    def test_menos_jugadores_menos_chances(self):
+        self.assertEqual(pronosticar([Historial()] * 5, [Historial()] * 4), (55.56, 44.44))
+
+    def test_equipo_sin_jugadores_no_gana(self):
+        self.assertEqual(pronosticar([Historial()] * 3, []), (100.0, 0.0))
+
     def test_historial_imposible(self):
         with self.assertRaises(ValueError):
             ratio(Historial(ganados=3, jugados=2))

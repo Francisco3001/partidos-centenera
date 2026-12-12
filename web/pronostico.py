@@ -5,10 +5,11 @@ Sale del ratio de partidos ganados/perdidos de cada jugador:
 1. Ratio de un jugador = (ganados + empatados/2 + 1) / (jugados + 2).
    El +1 / +2 hace que alguien sin partidos arranque en 0,5 (50 %) y que
    con pocos partidos no se vaya a 0 % o 100 % de golpe.
-2. Fuerza de un equipo = promedio del ratio de sus jugadores
-   (si no tiene jugadores, 0,5).
+2. Fuerza de un equipo = suma del ratio de sus jugadores. Al sumar
+   (y no promediar), un equipo con menos jugadores tiene menos chances:
+   5 contra 4 parejos da 55,6 % a 44,4 %.
 3. % de ganar = fuerza de cada equipo sobre la suma de las dos.
-   Siempre suman 100.
+   Siempre suman 100. Sin jugadores en ninguno de los dos, 50 y 50.
 """
 from dataclasses import dataclass
 
@@ -28,13 +29,13 @@ def ratio(h: Historial) -> float:
 
 
 def fuerza(equipo: list[Historial]) -> float:
-    if not equipo:
-        return 0.5
-    return sum(ratio(h) for h in equipo) / len(equipo)
+    return sum(ratio(h) for h in equipo)
 
 
 def pronosticar(clara: list[Historial], oscura: list[Historial]) -> tuple[float, float]:
     """Devuelve (% clara, % oscura), redondeados a 2 decimales y sumando 100."""
     fc, fo = fuerza(clara), fuerza(oscura)
+    if fc + fo == 0:
+        return 50.0, 50.0
     pc = round(100 * fc / (fc + fo), 2)
     return pc, round(100 - pc, 2)
