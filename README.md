@@ -9,7 +9,7 @@ En cada partido se arman dos equipos, la **Clara** y la **Oscura**. De cada part
 - **Base de datos** PostgreSQL con los partidos, equipos, jugadores y ratings.
 - **Web** para usar todos los días:
   - ver los partidos y el detalle de cada uno,
-  - armar un partido repartiendo a los jugadores entre Clara y Oscura,
+  - armar un partido repartiendo a los jugadores entre Clara y Oscura, con un pronóstico automático del % de ganar de cada equipo,
   - cargar el resultado después del partido,
   - ver los totales de cada jugador.
 

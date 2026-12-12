@@ -80,6 +80,14 @@
   .equipo.oscura .tabla td { border-color: #3b4842; }
   .equipo .tabla td { padding: .55rem .4rem; }
   .jug { display: flex; align-items: center; gap: .6rem; }
+
+  /* Barra de pronóstico Clara / Oscura */
+  .pron { font-size: .85rem; }
+  .pron .tit { display: flex; justify-content: space-between; font-weight: 700; margin-bottom: .3rem; }
+  .pron-barra { display: flex; height: 12px; border-radius: 999px; overflow: hidden; border: 1px solid #d8cba5; }
+  .pron-barra span { display: block; height: 100%; }
+  .pron-barra .clara { background: #f5ecd2; transition: width .3s; }
+  .pron-barra .oscura { background: var(--oscura); transition: width .3s; }
 </style>
 </head>
 <body>

@@ -33,6 +33,7 @@
     </div>
     <div class="extra">
       {% if not jugado %}<span class="pill pend">Falta el resultado</span>{% endif %}
+      {% if not jugado and a.pronostico_victoria is not none %}<span title="Pronóstico">📊 {{ '%g' % a.pronostico_victoria }}% – {{ '%g' % b.pronostico_victoria }}%</span>{% endif %}
       <span>👥 {{ (a.jugadores or 0) + (b.jugadores or 0) }} jugadores{% if p.costo_cancha is not none %} · {{ p.costo_cancha | plata }}{% endif %}{% if p.video_url %} · 🎥{% endif %}</span>
     </div>
   </a>

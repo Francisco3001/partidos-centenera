@@ -1,6 +1,7 @@
 import os
 import psycopg
 from psycopg.rows import dict_row
+from pronostico import Historial, pronosticar
 from flask import Flask, Response, render_template, request, redirect, url_for, flash
 
 app = Flask(__name__)
@@ -81,18 +82,56 @@ def partido(pid):
     return render_template("partido.html", p=p, equipos=equipos, jugadores=jugadores, nombres=nombres)
 
 
+# Una fila por jugador por partido con resultado cargado
+JUGADO = """
+    SELECT pa.jugador_id, pa.goles, pa.asistencias,
+           e.goles > r.goles AS gano, e.goles = r.goles AS empato
+    FROM participaciones pa
+    JOIN equipos e ON e.id = pa.equipo_id
+    JOIN equipos r ON r.partido_id = e.partido_id AND r.id <> e.id
+    WHERE e.goles IS NOT NULL AND r.goles IS NOT NULL"""
+
+
+def historiales(c):
+    """id de jugador -> Historial (ganados, empatados, jugados)."""
+    return {r["jugador_id"]: Historial(r["g"], r["e"], r["j"]) for r in c.execute(f"""
+        SELECT jugador_id, count(*) FILTER (WHERE gano) AS g,
+               count(*) FILTER (WHERE empato) AS e, count(*) AS j
+        FROM ({JUGADO}) x GROUP BY jugador_id""")}
+
+
+def actualizar_pronostico(c, pid):
+    """Recalcula el % de cada equipo mientras el partido no tenga resultado."""
+    equipos = c.execute("SELECT id, color, goles FROM equipos WHERE partido_id = %s", (pid,)).fetchall()
+    if any(e["goles"] is not None for e in equipos):
+        return
+    hist = historiales(c)
+    por_color = {color: [] for color in EQUIPOS}
+    for r in c.execute("""SELECT e.color, pa.jugador_id FROM participaciones pa
+                          JOIN equipos e ON e.id = pa.equipo_id WHERE pa.partido_id = %s""", (pid,)):
+        por_color[r["color"]].append(hist.get(r["jugador_id"], Historial()))
+    pc, po = pronosticar(por_color["clara"], por_color["oscura"])
+    for color, pct in (("clara", pc), ("oscura", po)):
+        c.execute("UPDATE equipos SET pronostico_victoria = %s WHERE partido_id = %s AND color = %s",
+                  (pct, pid, color))
+
+
+@app.post("/pronostico")
+def pronostico_en_vivo():
+    """Para el armado de equipos: recibe {clara: [nombres], oscura: [nombres]}."""
+    datos = request.get_json(silent=True) or {}
+    with db() as c:
+        ids, hist = {n.lower(): i for n, i in ids_por_nombre(c).items()}, historiales(c)
+    equipo = lambda color: [hist.get(ids.get(n.lower()), Historial()) for n in datos.get(color, [])]
+    pc, po = pronosticar(equipo("clara"), equipo("oscura"))
+    return {"clara": pc, "oscura": po}
+
+
 @app.get("/jugadores")
 def jugadores():
     with db() as c:
         filas = c.execute("""
-            WITH jugado AS (   -- solo partidos con resultado cargado
-                SELECT pa.jugador_id, pa.goles, pa.asistencias,
-                       e.goles > r.goles AS gano
-                FROM participaciones pa
-                JOIN equipos e ON e.id = pa.equipo_id
-                JOIN equipos r ON r.partido_id = e.partido_id AND r.id <> e.id
-                WHERE e.goles IS NOT NULL AND r.goles IS NOT NULL
-            )
+            WITH jugado AS (""" + JUGADO + """)
             SELECT j.id, j.nombre, j.apodo,
                    count(x.jugador_id) AS jugados,
                    count(*) FILTER (WHERE x.gano) AS ganados,
@@ -170,8 +209,11 @@ def quitar_foto(jid, cual):
 def borrar_jugador(jid):
     # Lo saca también de los partidos en los que jugó (y sus ratings)
     with db() as c, c.transaction():
-        c.execute("DELETE FROM participaciones WHERE jugador_id = %s", (jid,))
+        partidos = [r["partido_id"] for r in c.execute(
+            "DELETE FROM participaciones WHERE jugador_id = %s RETURNING partido_id", (jid,))]
         c.execute("DELETE FROM jugadores WHERE id = %s", (jid,))
+        for pid in partidos:
+            actualizar_pronostico(c, pid)
     return redirect(url_for("jugadores"))
 
 
@@ -243,11 +285,12 @@ def nuevo_partido():
                 (f["fecha_hora"], f["lugar"].strip(), num(f.get("costo"), float),
                  f.get("notas", "").strip() or None),
             ).fetchone()["id"]
-            # Siempre Clara (A) contra Oscura (B); el pronóstico se calcula aparte
+            # Siempre Clara contra Oscura; el pronóstico se calcula con pronostico.py
             for color in EQUIPOS:
                 c.execute("INSERT INTO equipos (partido_id, color) VALUES (%s,%s)", (pid, color))
             for j in seleccion:
                 agregar_participacion(c, pid, j["nombre"], j["color"], j["camiseta"], j["transporte"])
+            actualizar_pronostico(c, pid)
     except (psycopg.Error, ValueError) as e:
         flash(error_msg(e))
         return render_template("nuevo.html", nombres=nombres, ids=ids, f=f, seleccion=seleccion), 400
@@ -263,6 +306,7 @@ def sumar_jugador(pid):
         try:
             with db() as c, c.transaction():
                 agregar_participacion(c, pid, nombre, f.get("color"), f.get("camiseta"), f.get("transporte"))
+                actualizar_pronostico(c, pid)
         except psycopg.Error as e:
             flash(error_msg(e))
     return redirect(url_for("partido", pid=pid))
@@ -270,8 +314,10 @@ def sumar_jugador(pid):
 
 @app.post("/participacion/<int:paid>/quitar")
 def quitar_jugador(paid):
-    with db() as c:
+    with db() as c, c.transaction():
         row = c.execute("DELETE FROM participaciones WHERE id = %s RETURNING partido_id", (paid,)).fetchone()
+        if row:
+            actualizar_pronostico(c, row["partido_id"])
     return redirect(url_for("partido", pid=row["partido_id"]) if row else url_for("partidos"))
 
 

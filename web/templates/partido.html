@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import avatar with context %}
+{% from "_macros.html" import avatar, barra_pronostico with context %}
 {% block titulo %}Partido{% endblock %}
 {% block contenido %}
 <style>
@@ -28,9 +28,11 @@
     <span>📅 {{ p.fecha_hora | fecha }}</span>
     <span>📍 {{ p.lugar }}</span>
     {% if p.costo_cancha is not none %}<span>💵 {{ p.costo_cancha | plata }}{% if total %} · {{ (p.costo_cancha / total) | plata }} c/u{% endif %}</span>{% endif %}
-    {% if a.pronostico_victoria is not none %}<span>📊 Pronóstico {{ '%g' % a.pronostico_victoria }}% – {{ '%g' % b.pronostico_victoria }}%</span>{% endif %}
     {% if p.video_url %}<a href="{{ p.video_url }}" target="_blank" rel="noopener">🎥 Ver video</a>{% endif %}
   </div>
+  {% if a.pronostico_victoria is not none and b.pronostico_victoria is not none %}
+  <div style="max-width:460px;margin:1.1rem auto 0">{{ barra_pronostico(a.pronostico_victoria, b.pronostico_victoria, 'Pronóstico' if not jugado else 'Se pronosticaba') }}</div>
+  {% endif %}
   {% if p.notas %}<p style="text-align:center;margin:.8rem 0 0;color:var(--suave)"><em>{{ p.notas }}</em></p>{% endif %}
   <div class="acciones">
     <a class="btn {{ 'sec' if jugado }}" href="{{ url_for('resultado', pid=p.id) }}">{{ '✏️ Editar resultado' if jugado else '🏁 Cargar resultado' }}</a>

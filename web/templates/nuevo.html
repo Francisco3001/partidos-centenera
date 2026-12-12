@@ -60,6 +60,14 @@
     {% endfor %}
   </div>
 
+  <div class="card" id="pron-card" style="margin-top:1rem" hidden>
+    <div class="pron">
+      <div class="tit"><span>Clara <span id="pc">50</span>%</span><span style="font-weight:600;color:var(--suave)">📊 Pronóstico</span><span><span id="po">50</span>% Oscura</span></div>
+      <div class="pron-barra"><span class="clara" id="bc" style="width:50%"></span><span class="oscura" id="bo" style="width:50%"></span></div>
+    </div>
+    <p class="ayuda" style="margin:.6rem 0 0">Sale de los partidos ganados y perdidos de cada jugador. Se guarda al crear el partido.</p>
+  </div>
+
   <div class="pie">
     <span class="estado" id="estado"></span>
     <button class="btn">Crear partido</button>
@@ -128,7 +136,26 @@ function dibujar() {
     $(`[data-vacio="${l}"]`).style.display = k ? "none" : "";
   }
   const a = cuenta("clara"), b = cuenta("oscura");
+  pedirPronostico();
   $("#estado").textContent = a + b ? `${a} en la Clara · ${b} en la Oscura${a !== b ? " ⚠️ quedan desparejos" : ""}` : "Todavía no elegiste jugadores";
+}
+
+// Pronóstico en vivo: la fórmula está en pronostico.py, acá solo se pide
+let pedido = 0;
+async function pedirPronostico() {
+  const equipos = { clara: [], oscura: [] };
+  for (const [n, j] of elegidos) equipos[j.lado].push(n);
+  const card = $("#pron-card");
+  card.hidden = !(equipos.clara.length || equipos.oscura.length);
+  if (card.hidden) return;
+  const mio = ++pedido;
+  try {
+    const r = await fetch("{{ url_for('pronostico_en_vivo') }}", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(equipos) });
+    const p = await r.json();
+    if (mio !== pedido) return;   // llegó una respuesta vieja
+    $("#pc").textContent = p.clara; $("#po").textContent = p.oscura;
+    $("#bc").style.width = p.clara + "%"; $("#bo").style.width = p.oscura + "%";
+  } catch { /* sin pronóstico en vivo, se calcula igual al guardar */ }
 }
 
 // Guardar lo que se escribe en camiseta/transporte
